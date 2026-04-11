@@ -1,0 +1,47 @@
+"""
+fbautils — Utility functions for FBA model analysis in Jupyter notebooks.
+
+    import fbautils
+
+    model = fbautils.load_and_edit("model.xml", my_edits)
+    fbautils.search(model, "succinate")
+    fbautils.exchanges(model)
+"""
+
+# -- model_query: search, inspect, diagnose --
+from .model_query import (
+    search,
+    search_reactions,
+    search_metabolites,
+    metabolite_reactions,
+    reaction_metabolites,
+    exchanges,
+    subsystem_reactions,
+    list_subsystems,
+    gene_reactions,
+    reaction_info,
+    metabolite_info,
+    dead_ends,
+    orphan_genes,
+    mass_balance_check,
+)
+
+# -- model_prep: edit-list system --
+from .model_prep import (
+    load_and_edit,
+    apply_edits,
+    report,
+    sanity_check,
+    transport_and_exchange_edits,
+    EditError,
+)
+
+# -- bigg_utils: universal model integration --
+from .bigg_utils import (
+    load_universal,
+    search_universal,
+    reaction_detail,
+    check_metabolite_overlap,
+    reaction_to_edits,
+    pathway_to_edits,
+)
