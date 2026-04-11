@@ -24,6 +24,7 @@ from .model_query import (
     dead_ends,
     orphan_genes,
     mass_balance_check,
+    reaction_feasibility_check,
 )
 
 # -- model_prep: edit-list system --
