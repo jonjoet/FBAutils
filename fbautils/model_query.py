@@ -492,3 +492,90 @@ def mass_balance_check(model, rxn_id=None):
         print("All checked reactions are mass-balanced.")
 
     return imbalanced
+
+
+def reaction_feasibility_check(model, rxn_ids=None, threshold=1e-6):
+    """Test whether reactions can carry non-zero flux in the current model.
+
+    Uses flux variability analysis (FVA) to find the achievable min and max
+    flux for each reaction. Reactions where both the minimum and maximum
+    are within ``threshold`` of zero are classified as infeasible in the
+    current model context (given the current bounds and media).
+
+    Infeasibility here means "cannot carry flux given current model state"
+    — it does not mean the reaction itself is wrong. Common causes include
+    missing transport reactions, unavailable upstream metabolites, or
+    overly restrictive exchange bounds. Use ``dead_ends``,
+    ``metabolite_reactions``, and ``transport_and_exchange_edits`` to
+    investigate.
+
+    Parameters
+    ----------
+    model : cobra.Model
+    rxn_ids : list of str, optional
+        Reaction IDs to test. If None, all non-exchange reactions are tested.
+    threshold : float
+        Flux magnitude below which a reaction is considered infeasible.
+        Default 1e-6.
+
+    Returns
+    -------
+    dict
+        Keys: ``feasible`` (list of str) and ``infeasible`` (list of str).
+    """
+    import cobra.flux_analysis
+
+    # Model must be feasible before FVA is meaningful
+    sol = model.optimize()
+    if sol.status != "optimal":
+        print(
+            f"reaction_feasibility_check: model is not feasible "
+            f"(status: {sol.status}). Cannot run FVA."
+        )
+        return {"feasible": [], "infeasible": []}
+
+    # Resolve rxn_ids to Reaction objects
+    if rxn_ids is None:
+        reactions = [r for r in model.reactions if r not in model.exchanges]
+    else:
+        reactions = []
+        for rid in rxn_ids:
+            try:
+                reactions.append(model.reactions.get_by_id(rid))
+            except KeyError:
+                hint = _suggest_id(model, "reaction", rid)
+                raise KeyError(f"Reaction '{rid}' not found in model.{hint}")
+
+    if not reactions:
+        print("reaction_feasibility_check: no reactions to test.")
+        return {"feasible": [], "infeasible": []}
+
+    fva = cobra.flux_analysis.flux_variability_analysis(
+        model, reaction_list=reactions
+    )
+
+    feasible = []
+    infeasible = []
+    rows = []
+    for rxn in reactions:
+        lo = fva.loc[rxn.id, "minimum"]
+        hi = fva.loc[rxn.id, "maximum"]
+        if abs(lo) > threshold or abs(hi) > threshold:
+            feasible.append(rxn.id)
+            status = "feasible"
+        else:
+            infeasible.append(rxn.id)
+            status = "INFEASIBLE"
+        rows.append([rxn.id, f"{lo:.4g}", f"{hi:.4g}", status])
+
+    _print_table(["Reaction", "Min flux", "Max flux", "Status"], rows)
+    print(
+        f"\n  Feasible: {len(feasible)}  |  Infeasible: {len(infeasible)}"
+    )
+    if infeasible:
+        print(
+            "  Tip: infeasible reactions may need transport reactions, "
+            "upstream metabolites, or relaxed exchange bounds."
+        )
+
+    return {"feasible": feasible, "infeasible": infeasible}

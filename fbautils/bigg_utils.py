@@ -140,7 +140,7 @@ def check_metabolite_overlap(rxn_id, model, sbml_path=None, universal=None):
 
 
 def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, universal=None,
-                      reason=""):
+                      reason="", replacement=None, skip_existing_metabolites=True):
     """Convert a universal model reaction into edit dicts for model_prep.
 
     Generates ``add_metabolite`` edits for metabolites not typically found
@@ -161,6 +161,21 @@ def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, universal=None,
     universal : cobra.Model, optional
     reason : str
         Reason string to include in every generated edit dict.
+    replacement : dict, optional
+        Maps universal metabolite IDs to target model IDs for cases where
+        the target model uses non-standard naming. For example::
+
+            replacement={"glc__D_c": "glc_c", "nad_c": "NAD_c"}
+
+        Metabolites not present in ``replacement`` keep their universal ID.
+        This mirrors CobraMod's ``replacement`` parameter for manual ID
+        curation when automated mapping breaks down.
+    skip_existing_metabolites : bool
+        If True (default), generated ``add_metabolite`` edits include
+        ``skip_if_exists=True`` so that metabolites already present in the
+        target model are silently skipped rather than raising an error.
+        Set to False to restore the original strict behaviour (crash on
+        duplicates). Changed from False in a prior version.
 
     Returns
     -------
@@ -171,17 +186,19 @@ def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, universal=None,
     uni = _resolve_universal(sbml_path, universal)
     rxn = uni.reactions.get_by_id(rxn_id)
 
+    replacement = replacement or {}
     edits = []
     met_id_map = {}  # universal met id -> target met id
 
     for met, coeff in rxn.metabolites.items():
-        target_id = met.id
+        # Apply replacement mapping if provided, otherwise keep universal ID
+        target_id = replacement.get(met.id, met.id)
         target_compartment = met.compartment or _infer_compartment(met.id, compartment)
 
         met_id_map[met.id] = target_id
 
         # Generate add_metabolite edit
-        edits.append({
+        met_edit = {
             "type": "add_metabolite",
             "id": target_id,
             "name": met.name or target_id,
@@ -189,9 +206,12 @@ def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, universal=None,
             "compartment": target_compartment,
             "charge": met.charge if met.charge is not None else 0,
             "reason": reason or f"Metabolite for {rxn_id} (from BiGG universal)",
-        })
+        }
+        if skip_existing_metabolites:
+            met_edit["skip_if_exists"] = True
+        edits.append(met_edit)
 
-    # Generate add_reaction edit
+    # Generate add_reaction edit (using remapped metabolite IDs in stoichiometry)
     stoich = {met_id_map[m.id]: c for m, c in rxn.metabolites.items()}
     rxn_edit = {
         "type": "add_reaction",
@@ -212,12 +232,15 @@ def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, universal=None,
     print(f"Generated {len(edits)} edits for reaction {rxn_id}:")
     print(f"  {len(edits) - 1} add_metabolite + 1 add_reaction")
     print(f"  Equation: {rxn.reaction}")
+    if replacement:
+        print(f"  ID replacements applied: {replacement}")
 
     return edits
 
 
 def pathway_to_edits(rxn_ids, compartment="c", sbml_path=None, universal=None,
-                     reason=""):
+                     reason="", replacement=None, skip_existing_metabolites=True,
+                     model=None, avoid_list=None):
     """Convert multiple universal model reactions into an ordered edit list.
 
     Deduplicates ``add_metabolite`` edits when the same metabolite appears
@@ -232,6 +255,20 @@ def pathway_to_edits(rxn_ids, compartment="c", sbml_path=None, universal=None,
     sbml_path : str, optional
     universal : cobra.Model, optional
     reason : str
+    replacement : dict, optional
+        Maps universal metabolite IDs to target model IDs. Passed through to
+        each ``reaction_to_edits`` call. See ``reaction_to_edits`` for details.
+    skip_existing_metabolites : bool
+        Passed through to each ``reaction_to_edits`` call (default True).
+    model : cobra.Model, optional
+        If provided, reactions whose IDs already appear in this model are
+        automatically skipped (equivalent to adding them to ``avoid_list``).
+        Use this when extending an existing model to avoid duplicate-reaction
+        errors. Mirrors CobraMod's behaviour of not re-adding existing reactions.
+    avoid_list : list of str, optional
+        Explicit list of reaction IDs to skip unconditionally, regardless of
+        whether they appear in ``model``. Mirrors CobraMod's ``avoid_list``
+        parameter.
 
     Returns
     -------
@@ -240,14 +277,24 @@ def pathway_to_edits(rxn_ids, compartment="c", sbml_path=None, universal=None,
     """
     uni = _resolve_universal(sbml_path, universal)
 
+    # Build the set of reaction IDs to skip
+    skip_ids = set(avoid_list or [])
+    if model is not None:
+        skip_ids.update(r.id for r in model.reactions)
+
     seen_mets = set()
     met_edits = []
     rxn_edits = []
 
     for rxn_id in rxn_ids:
+        if rxn_id in skip_ids:
+            print(f"  Skipping {rxn_id} (already in model or in avoid_list)")
+            continue
+
         edits = reaction_to_edits(
             rxn_id, compartment=compartment, universal=uni,
-            reason=reason,
+            reason=reason, replacement=replacement,
+            skip_existing_metabolites=skip_existing_metabolites,
         )
         for e in edits:
             if e["type"] == "add_metabolite":

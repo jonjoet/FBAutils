@@ -48,7 +48,25 @@ Apply a list of recorded edits to a COBRApy model, with an audit trail.
 | `sanity_check(model)` | Check feasibility, growth, blocked reactions, mass balance |
 | `transport_and_exchange_edits(met_id, ...)` | Generate transport + exchange edits for a metabolite |
 
-Edit types: `remove_reaction`, `knockout_gene`, `set_bounds`, `add_reaction`, `add_metabolite`, `set_objective`. Each edit is a dict with a `type`, identifier fields, and a `reason` string.
+Edit types:
+
+| Type | Required fields | Description |
+|------|----------------|-------------|
+| `remove_reaction` | `id` | Delete a reaction |
+| `knockout_gene` | `id` | Delete a gene and its associated reactions |
+| `set_bounds` | `reaction`, `lower`, `upper` | Change reaction flux bounds |
+| `add_reaction` | `id`, `metabolites`, `bounds` | Add a new reaction |
+| `add_metabolite` | `id`, `formula`, `compartment` | Add a new metabolite |
+| `update_metabolite` | `id` | Correct formula, name, charge, or compartment on an existing metabolite |
+| `add_sink` | `metabolite` | Add a demand reaction `DM_{met}` consuming the metabolite (useful for product yield FBA) |
+| `swap_cofactor` | `reaction`, `from_met`, `to_met` | Replace one cofactor with another in a reaction's stoichiometry |
+| `set_objective` | `reaction` | Change the model objective |
+
+Every edit requires a `reason` string. The log returned by `apply_edits` records status (`ok`, `warning`, `skipped`, `error`), the previous state, and the reason for every edit.
+
+**`skip_if_exists`**: `add_metabolite`, `add_reaction`, and `add_sink` all accept an optional `"skip_if_exists": True` field. When set, the edit is silently skipped (with `status="skipped"` in the log) if the ID already exists, instead of raising an error.
+
+**Mass balance warnings**: `add_reaction` and `swap_cofactor` check mass balance after applying and emit a `warnings.warn` with `status="warning"` if the reaction is imbalanced. The reaction is still added — the warning is informational.
 
 ### model_query — Search and inspect
 
@@ -70,6 +88,9 @@ Fuzzy search, queries, and diagnostics for exploring a loaded model.
 | `dead_ends(model)` | Metabolites only produced or only consumed |
 | `orphan_genes(model)` | Genes with no associated reactions |
 | `mass_balance_check(model)` | Find mass/charge-imbalanced reactions |
+| `reaction_feasibility_check(model, rxn_ids)` | Test whether reactions can carry non-zero flux (FVA-based) |
+
+`reaction_feasibility_check` runs flux variability analysis and classifies each reaction as feasible or infeasible in the current model context. Useful after adding a heterologous pathway to check whether new reactions are connected to the rest of the network.
 
 ### bigg_utils — BiGG universal model
 
@@ -83,6 +104,14 @@ Browse and import reactions from the BiGG universal model.
 | `check_metabolite_overlap(rxn_id, model, ...)` | Which metabolites already exist in your model |
 | `reaction_to_edits(rxn_id, ...)` | Convert a universal reaction to edit dicts |
 | `pathway_to_edits(rxn_ids, ...)` | Convert multiple reactions, deduplicating metabolites |
+
+**`reaction_to_edits` options**:
+- `replacement={"glc__D_c": "glc_c"}` — remap metabolite IDs when the target model uses non-standard naming.
+- `skip_existing_metabolites=True` (default) — generated `add_metabolite` edits include `skip_if_exists=True`, so common cofactors already in the model are silently skipped.
+
+**`pathway_to_edits` options** (all of the above, plus):
+- `model=my_model` — automatically skips reactions already present in the target model.
+- `avoid_list=["RXN1", "RXN2"]` — unconditionally skips specific reaction IDs.
 
 ## Edit list format
 
@@ -109,7 +138,53 @@ my_edits = [
      "bounds": [0, 1000],
      "reason": "Heterologous synthesis step (EC 1.2.3.4)"},
 
+    # Fix a formula annotation error
+    {"type": "update_metabolite", "id": "prod_c",
+     "formula": "C5H8O3",
+     "reason": "Corrected formula after checking ChEBI entry"},
+
+    # Add a demand reaction for product yield FBA
+    {"type": "add_sink", "metabolite": "prod_c",
+     "reason": "Demand reaction for yield optimisation"},
+
+    # Swap NAD for NADP in a heterologous reaction
+    {"type": "swap_cofactor", "reaction": "PROD_SYNTH",
+     "from_met": "nadh_c", "to_met": "nadph_c",
+     "reason": "Enzyme uses NADPH in vitro (PMID:12345678)"},
+
     {"type": "set_objective", "reaction": "BIOMASS_Ecoli_core_w_GAM",
      "reason": "Standard biomass objective"},
 ]
+```
+
+## Importing from BiGG with ID remapping
+
+When the target model uses non-standard metabolite IDs, use the `replacement` dict to remap them before the edits are generated:
+
+```python
+uni = fbautils.load_universal("bigg_universal.xml")
+
+edits = fbautils.reaction_to_edits(
+    "HEX1", universal=uni,
+    replacement={"glc__D_c": "glc_c", "atp_c": "ATP_c"},
+    reason="Add hexokinase from BiGG",
+)
+model = fbautils.load_and_edit("my_model.xml", edits)
+```
+
+## Checking pathway connectivity after edits
+
+After adding a heterologous pathway, use `reaction_feasibility_check` to confirm each new reaction can carry flux:
+
+```python
+model = fbautils.load_and_edit("my_model.xml", my_edits)
+
+fbautils.reaction_feasibility_check(
+    model,
+    rxn_ids=["PROD_SYNTH", "TR_prod_ce", "EX_prod_e"],
+)
+# Prints a table of min/max flux for each reaction.
+# Infeasible reactions typically need transport reactions or
+# relaxed exchange bounds — use dead_ends() and
+# transport_and_exchange_edits() to investigate.
 ```

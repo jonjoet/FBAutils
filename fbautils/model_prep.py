@@ -23,12 +23,15 @@ from .model_query import _suggest_id
 # ---------------------------------------------------------------------------
 
 _EDIT_SCHEMAS = {
-    "remove_reaction": ["id"],
-    "knockout_gene": ["id"],
-    "set_bounds": ["reaction", "lower", "upper"],
-    "add_reaction": ["id", "metabolites", "bounds"],
-    "add_metabolite": ["id", "formula", "compartment"],
-    "set_objective": ["reaction"],
+    "remove_reaction":   ["id"],
+    "knockout_gene":     ["id"],
+    "set_bounds":        ["reaction", "lower", "upper"],
+    "add_reaction":      ["id", "metabolites", "bounds"],
+    "add_metabolite":    ["id", "formula", "compartment"],
+    "update_metabolite": ["id"],
+    "add_sink":          ["metabolite"],
+    "swap_cofactor":     ["reaction", "from_met", "to_met"],
+    "set_objective":     ["reaction"],
 }
 
 
@@ -101,6 +104,7 @@ def apply_edits(model, edits):
     -------
     list of dict
         Log entries. Each has keys: edit, status, message, previous_state.
+        Status values: "ok", "warning", "skipped", "error".
     """
     log = []
     for edit in edits:
@@ -130,12 +134,17 @@ def report(log):
     for i, entry in enumerate(log, 1):
         edit = entry["edit"]
         etype = edit.get("type", "?")
-        eid = edit.get("id", edit.get("reaction", "?"))
+        # add_sink uses "metabolite" as the primary identifier
+        eid = edit.get("id", edit.get("reaction", edit.get("metabolite", "?")))
         status = entry["status"]
         prev = _format_prev_state(entry.get("previous_state"))
         reason = edit.get("reason", "")
-        if entry["status"] == "error":
+        if status == "error":
             reason = f"ERROR: {entry['message']}"
+        elif status == "skipped":
+            reason = f"SKIPPED: {entry['message']}"
+        elif status == "warning":
+            reason = f"WARNING: {entry['message']}"
         rows.append([i, etype, eid, status, prev, reason])
 
     # Compute column widths
@@ -256,6 +265,12 @@ def transport_and_exchange_edits(met_id, met_name="", formula="", charge=0,
 
     The generated edits are compatible with ``apply_edits``. Append them
     to your edit list.
+
+    If you only need a demand/sink reaction on the cytoplasmic metabolite
+    (e.g. for a quick yield FBA without modelling transport explicitly),
+    use an ``add_sink`` edit instead:
+
+        {"type": "add_sink", "metabolite": "prod_c", "reason": "..."}
 
     Parameters
     ----------
@@ -468,6 +483,16 @@ def _add_reaction(model, edit):
 
     # Check if reaction already exists
     if rid in model.reactions:
+        if edit.get("skip_if_exists", False):
+            existing = model.reactions.get_by_id(rid)
+            return {
+                "edit": edit,
+                "status": "skipped",
+                "message": f"Reaction '{rid}' already exists; skipped (skip_if_exists=True)",
+                "previous_state": {
+                    "bounds": [existing.lower_bound, existing.upper_bound],
+                },
+            }
         raise ValueError(f"Reaction '{rid}' already exists in model.")
 
     rxn = cobra.Reaction(rid)
@@ -496,10 +521,24 @@ def _add_reaction(model, edit):
     rxn.add_metabolites(met_dict)
     model.add_reactions([rxn])
 
+    # Check mass balance — warn if imbalanced (only fires when all metabolites
+    # have formula annotations; silence does not guarantee balance otherwise)
+    message = f"Added reaction {rid} with {len(met_dict)} metabolites"
+    status = "ok"
+    balance = rxn.check_mass_balance()
+    if balance:
+        imbalance_str = str(dict(balance))
+        warnings.warn(
+            f"Reaction '{rid}' may be mass-imbalanced: {imbalance_str}. "
+            "Check metabolite formulas or use 'update_metabolite' to fix annotations."
+        )
+        status = "warning"
+        message += f" [IMBALANCED: {imbalance_str}]"
+
     return {
         "edit": edit,
-        "status": "ok",
-        "message": f"Added reaction {rid} with {len(met_dict)} metabolites",
+        "status": status,
+        "message": message,
         "previous_state": None,
     }
 
@@ -509,6 +548,17 @@ def _add_metabolite(model, edit):
 
     # Check if metabolite already exists
     if mid in model.metabolites:
+        if edit.get("skip_if_exists", False):
+            existing = model.metabolites.get_by_id(mid)
+            return {
+                "edit": edit,
+                "status": "skipped",
+                "message": f"Metabolite '{mid}' already exists; skipped (skip_if_exists=True)",
+                "previous_state": {
+                    "formula": existing.formula,
+                    "compartment": existing.compartment,
+                },
+            }
         raise ValueError(f"Metabolite '{mid}' already exists in model.")
 
     met = cobra.Metabolite(
@@ -527,6 +577,173 @@ def _add_metabolite(model, edit):
         "status": "ok",
         "message": f"Added metabolite {mid} ({edit['formula']}, {edit['compartment']})",
         "previous_state": None,
+    }
+
+
+def _update_metabolite(model, edit):
+    """Update formula, name, charge, or compartment of an existing metabolite."""
+    mid = edit["id"]
+    try:
+        met = model.metabolites.get_by_id(mid)
+    except KeyError:
+        hint = _suggest_id(model, "metabolite", mid)
+        raise KeyError(f"Metabolite '{mid}' not found in model.{hint}")
+
+    updatable = ("formula", "name", "charge", "compartment")
+    fields_to_update = {k: edit[k] for k in updatable if k in edit}
+
+    if not fields_to_update:
+        raise ValueError(
+            f"update_metabolite for '{mid}' specifies no fields to update. "
+            f"Provide at least one of: {', '.join(updatable)}."
+        )
+
+    prev = {k: getattr(met, k) for k in fields_to_update}
+
+    for field, value in fields_to_update.items():
+        setattr(met, field, value)
+
+    changed = ", ".join(f"{k}: {prev[k]!r} -> {fields_to_update[k]!r}"
+                        for k in fields_to_update)
+    return {
+        "edit": edit,
+        "status": "ok",
+        "message": f"Updated metabolite {mid}: {changed}",
+        "previous_state": prev,
+    }
+
+
+def _add_sink(model, edit):
+    """Add a demand/sink reaction for a metabolite (MEResource EXT_ pattern).
+
+    Creates a reaction ``DM_{met_id}`` (or the user-specified ``id``) that
+    consumes one unit of the metabolite with no products:
+
+        met_id -->
+
+    This is useful for setting up product yield FBA objectives. The ``DM_``
+    prefix follows the COBRApy convention for demand reactions, distinguishing
+    them from exchange reactions (``EX_``) generated by
+    ``transport_and_exchange_edits``.
+
+    Supports ``skip_if_exists=True`` to silently skip if the reaction already
+    exists, consistent with the behaviour of ``add_metabolite`` and
+    ``add_reaction``.
+    """
+    met_id = edit["metabolite"]
+    try:
+        met = model.metabolites.get_by_id(met_id)
+    except KeyError:
+        hint = _suggest_id(model, "metabolite", met_id)
+        raise KeyError(
+            f"Metabolite '{met_id}' not found in model. "
+            f"Add it first with an 'add_metabolite' edit.{hint}"
+        )
+
+    rid = edit.get("id") or f"DM_{met_id}"
+
+    if rid in model.reactions:
+        if edit.get("skip_if_exists", False):
+            existing = model.reactions.get_by_id(rid)
+            return {
+                "edit": edit,
+                "status": "skipped",
+                "message": f"Sink reaction '{rid}' already exists; skipped (skip_if_exists=True)",
+                "previous_state": {
+                    "bounds": [existing.lower_bound, existing.upper_bound],
+                },
+            }
+        raise ValueError(f"Reaction '{rid}' already exists in model.")
+
+    bounds = edit.get("bounds", [0, 1000])
+    rxn = cobra.Reaction(rid)
+    rxn.name = edit.get("name") or f"Demand for {met_id}"
+    rxn.lower_bound = bounds[0]
+    rxn.upper_bound = bounds[1]
+    rxn.add_metabolites({met: -1})
+    model.add_reactions([rxn])
+
+    return {
+        "edit": edit,
+        "status": "ok",
+        "message": f"Added sink reaction {rid}: {met_id} -->",
+        "previous_state": None,
+    }
+
+
+def _swap_cofactor(model, edit):
+    """Replace one cofactor with another in a reaction's stoichiometry.
+
+    Common use case: NAD/NADH <-> NADP/NADPH cofactor engineering.
+
+    COBRApy stores reactant coefficients as negative values. When
+    ``from_met`` is a reactant (coefficient ``c < 0``), the replacement
+    call is::
+
+        rxn.add_metabolites({from_obj: -c, to_obj: c})
+        # e.g. c = -1  =>  {from_obj: +1, to_obj: -1}
+        # add_metabolites adds to existing: from_obj: -1+1=0 (removed)
+        #                                   to_obj: 0+(-1)=-1 (added as reactant)
+
+    A mass balance warning is emitted if the swap produces an imbalanced
+    reaction, since cofactor pairs often differ in molecular weight
+    (e.g. NAD vs NADP differ by one phosphate group).
+    """
+    rid = edit["reaction"]
+    try:
+        rxn = model.reactions.get_by_id(rid)
+    except KeyError:
+        hint = _suggest_id(model, "reaction", rid)
+        raise KeyError(f"Reaction '{rid}' not found in model.{hint}")
+
+    from_id = edit["from_met"]
+    to_id = edit["to_met"]
+
+    # from_met must participate in this specific reaction
+    from_obj = None
+    for m in rxn.metabolites:
+        if m.id == from_id:
+            from_obj = m
+            break
+    if from_obj is None:
+        raise KeyError(
+            f"Metabolite '{from_id}' is not a participant in reaction '{rid}'. "
+            f"Participants: {', '.join(m.id for m in rxn.metabolites)}."
+        )
+
+    # to_met must exist in the model (but doesn't need to be in this reaction)
+    try:
+        to_obj = model.metabolites.get_by_id(to_id)
+    except KeyError:
+        hint = _suggest_id(model, "metabolite", to_id)
+        raise KeyError(f"Metabolite '{to_id}' not found in model.{hint}")
+
+    coeff = rxn.metabolites[from_obj]
+
+    # Replace: zero out from_met, add to_met at same stoichiometric role.
+    # add_metabolites *adds* to existing coefficients, so -coeff cancels from_met.
+    rxn.add_metabolites({from_obj: -coeff, to_obj: coeff})
+
+    prev = {"from": from_id, "to": to_id, "coefficient": coeff}
+    message = f"Swapped {from_id} -> {to_id} in {rid} (coefficient {coeff:+g})"
+    status = "ok"
+
+    balance = rxn.check_mass_balance()
+    if balance:
+        imbalance_str = str(dict(balance))
+        warnings.warn(
+            f"Reaction '{rid}' may be mass-imbalanced after cofactor swap: "
+            f"{imbalance_str}. Cofactor pairs often differ in molecular weight; "
+            "update metabolite formulas if needed."
+        )
+        status = "warning"
+        message += f" [IMBALANCED: {imbalance_str}]"
+
+    return {
+        "edit": edit,
+        "status": status,
+        "message": message,
+        "previous_state": prev,
     }
 
 
@@ -552,12 +769,15 @@ def _set_objective(model, edit):
 
 # Handler dispatch table
 _HANDLERS = {
-    "remove_reaction": _remove_reaction,
-    "knockout_gene": _knockout_gene,
-    "set_bounds": _set_bounds,
-    "add_reaction": _add_reaction,
-    "add_metabolite": _add_metabolite,
-    "set_objective": _set_objective,
+    "remove_reaction":   _remove_reaction,
+    "knockout_gene":     _knockout_gene,
+    "set_bounds":        _set_bounds,
+    "add_reaction":      _add_reaction,
+    "add_metabolite":    _add_metabolite,
+    "update_metabolite": _update_metabolite,
+    "add_sink":          _add_sink,
+    "swap_cofactor":     _swap_cofactor,
+    "set_objective":     _set_objective,
 }
 
 
