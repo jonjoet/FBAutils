@@ -35,6 +35,9 @@ from .model_prep import (
     sanity_check,
     transport_and_exchange_edits,
     EditError,
+    build_strain_models,
+    strain_tree,
+    print_strain_tree,
 )
 
 # -- bigg_utils: universal model integration --
