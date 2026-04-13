@@ -44,9 +44,12 @@ Apply a list of recorded edits to a COBRApy model, with an audit trail.
 |----------|-------------|
 | `load_and_edit(sbml_path, edits)` | Load SBML, apply edits, sanity-check, return model |
 | `apply_edits(model, edits)` | Apply edits in place, return log |
-| `report(log)` | Print summary table of what was done |
+| `report(log)` | Print summary table of what was done (adds Strain column automatically when edits carry `"strain"`) |
 | `sanity_check(model)` | Check feasibility, growth, blocked reactions, mass balance |
 | `transport_and_exchange_edits(met_id, ...)` | Generate transport + exchange edits for a metabolite |
+| `build_strain_models(sbml_path, edits, ...)` | Build one model per strain from a shared lineage edit list |
+| `strain_tree(edits)` | Return `{strain: parent}` map from a strain-tagged edit list |
+| `print_strain_tree(edits)` | Print an ASCII tree of strain relationships and per-node edits |
 
 Edit types:
 
@@ -156,6 +159,75 @@ my_edits = [
      "reason": "Standard biomass objective"},
 ]
 ```
+
+## Strain lineage tracking
+
+When engineering a series of derived strains, you can store all edits in one flat list by tagging each edit with optional `"strain"` and `"parent"` fields. FBAutils reconstructs each strain's model by applying the full ancestor lineage (root edits first) followed by the strain's own edits.
+
+```python
+edits = [
+    # WT: configure media and objective (applies to all descendants)
+    {"type": "set_objective", "reaction": "EX_succ_e",
+     "strain": "WT", "parent": None,
+     "reason": "Maximize succinate export"},
+    {"type": "set_bounds", "reaction": "EX_glc__D_e",
+     "lower": -10, "upper": 1000,
+     "strain": "WT", "parent": None,
+     "reason": "Glucose-limited aerobic media"},
+
+    # KJ060: eliminate main fermentation byproducts
+    {"type": "knockout_gene", "id": "b1380",
+     "strain": "KJ060", "parent": "WT",
+     "reason": "ldhA KO — eliminate D-lactate"},
+    {"type": "knockout_gene", "id": "b1241",
+     "strain": "KJ060", "parent": "WT",
+     "reason": "adhE KO — eliminate ethanol"},
+    {"type": "knockout_gene", "id": "b2296",
+     "strain": "KJ060", "parent": "WT",
+     "reason": "ackA KO — reduce acetate"},
+
+    # KJ073: derived from KJ060, eliminate formate and methylglyoxal
+    {"type": "knockout_gene", "id": "b0904",
+     "strain": "KJ073", "parent": "KJ060",
+     "reason": "focA KO — block formate channel"},
+    {"type": "knockout_gene", "id": "b0903",
+     "strain": "KJ073", "parent": "KJ060",
+     "reason": "pflB KO — eliminate pyruvate formate-lyase"},
+    {"type": "knockout_gene", "id": "b0963",
+     "strain": "KJ073", "parent": "KJ060",
+     "reason": "mgsA KO — block methylglyoxal bypass"},
+
+    # KJ134: derived from KJ073, block pyruvate oxidase, overexpress PCK
+    {"type": "knockout_gene", "id": "b0871",
+     "strain": "KJ134", "parent": "KJ073",
+     "reason": "poxB KO — block pyruvate oxidase"},
+    {"type": "set_bounds", "reaction": "PPCK",
+     "lower": 0, "upper": 100,
+     "strain": "KJ134", "parent": "KJ073",
+     "reason": "pck* overexpression — pull carbon toward OAA"},
+]
+```
+
+Visualise the lineage tree and build all models:
+
+```python
+fbautils.print_strain_tree(edits)
+# WT  [Maximize succinate export, Glucose-limited aerobic media]
+# └── KJ060  [ldhA KO — eliminate D-lactate, adhE KO — eliminate ethanol, ...]
+#     └── KJ073  [focA KO — block formate channel, pflB KO — ..., mgsA KO — ...]
+#         └── KJ134  [poxB KO — block pyruvate oxidase, pck* overexpression — ...]
+
+fbautils.strain_tree(edits)
+# {'WT': None, 'KJ060': 'WT', 'KJ073': 'KJ060', 'KJ134': 'KJ073'}
+
+# Builds all four models; each inherits its full lineage of edits
+models = fbautils.build_strain_models("iML1515.xml", edits)
+
+# KJ134 has all 7 knockouts applied, plus PCK overexpression
+models["KJ134"].optimize().objective_value
+```
+
+`"strain"` and `"parent"` are optional — edits without them work exactly as before. Edits without `"strain"` in a `build_strain_models` call are treated as global edits and applied to every strain. `report()` automatically adds a **Strain** column when any logged edit carries the field.
 
 ## Importing from BiGG with ID remapping
 

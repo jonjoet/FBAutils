@@ -129,7 +129,12 @@ def report(log):
         print("(no edits applied)")
         return
 
-    headers = ["#", "Type", "ID", "Status", "Previous State", "Reason"]
+    has_strain = any(e["edit"].get("strain") for e in log)
+    if has_strain:
+        headers = ["#", "Strain", "Type", "ID", "Status", "Previous State", "Reason"]
+    else:
+        headers = ["#", "Type", "ID", "Status", "Previous State", "Reason"]
+
     rows = []
     for i, entry in enumerate(log, 1):
         edit = entry["edit"]
@@ -145,7 +150,10 @@ def report(log):
             reason = f"SKIPPED: {entry['message']}"
         elif status == "warning":
             reason = f"WARNING: {entry['message']}"
-        rows.append([i, etype, eid, status, prev, reason])
+        if has_strain:
+            rows.append([i, edit.get("strain", ""), etype, eid, status, prev, reason])
+        else:
+            rows.append([i, etype, eid, status, prev, reason])
 
     # Compute column widths
     str_rows = [[str(c) for c in row] for row in rows]
@@ -243,6 +251,191 @@ def sanity_check(model, threshold=1e-6):
         "blocked_reactions": blocked,
         "imbalanced": imbalanced,
     }
+
+
+# ---------------------------------------------------------------------------
+# Strain lineage: public API
+# ---------------------------------------------------------------------------
+
+def strain_tree(edits):
+    """Return the strain parent map extracted from a flat edit list.
+
+    Parameters
+    ----------
+    edits : list of dict
+        The full edit list. Edits without a ``"strain"`` field are ignored.
+
+    Returns
+    -------
+    dict[str, str | None]
+        Maps each strain name to its parent strain, or ``None`` for the root.
+        Every strain referenced as either a ``"strain"`` or ``"parent"`` value
+        appears as a key.
+
+    Raises
+    ------
+    ValueError
+        If the strain graph is invalid (see ``_build_strain_graph``).
+
+    Examples
+    --------
+    >>> strain_tree(edits)
+    {'WT': None, 'KJ060': 'WT', 'KJ073': 'KJ060'}
+    """
+    parent_map, _, _, _ = _build_strain_graph(edits)
+    return parent_map
+
+
+def print_strain_tree(edits):
+    """Print an ASCII tree of strain relationships with per-node edit summaries.
+
+    Each node in the tree shows the strain name and a summary of the edits
+    that are unique to that strain (not inherited from ancestors). The tree
+    uses standard box-drawing characters.
+
+    Parameters
+    ----------
+    edits : list of dict
+        The full edit list. Edits without a ``"strain"`` field are ignored.
+
+    Raises
+    ------
+    ValueError
+        If the strain graph is invalid (see ``_build_strain_graph``).
+
+    Example output
+    --------------
+    WT  (base model, no own edits)
+    └── KJ060  [ldhA KO, adhE KO, set EX_glc__D_e bounds]
+        ├── KJ073  [focA KO, pflB KO, mgsA KO]
+        └── KJ134  [poxB KO, pck overexpression]
+    """
+    parent_map, children_map, edits_by_strain, roots = _build_strain_graph(edits)
+    root = roots[0]
+
+    def _render(strain, prefix, is_last):
+        connector = "└── " if is_last else "├── "
+        annotation = _format_edit_summary(edits_by_strain.get(strain, []))
+        print(prefix + connector + strain + annotation)
+        child_prefix = prefix + ("    " if is_last else "│   ")
+        children = children_map.get(strain, [])
+        for i, child in enumerate(children):
+            _render(child, child_prefix, i == len(children) - 1)
+
+    annotation = _format_edit_summary(edits_by_strain.get(root, []))
+    print(root + annotation)
+    children = children_map.get(root, [])
+    for i, child in enumerate(children):
+        _render(child, "", i == len(children) - 1)
+
+
+def _format_edit_summary(strain_edits, max_width=72):
+    """Format a concise bracketed summary of edits for print_strain_tree."""
+    if not strain_edits:
+        return "  (base model, no own edits)"
+    parts = []
+    for edit in strain_edits:
+        label = (edit.get("reason")
+                 or edit.get("id")
+                 or edit.get("reaction")
+                 or edit.get("metabolite")
+                 or edit.get("type", "?"))
+        parts.append(label)
+    joined = ", ".join(parts)
+    if len(joined) > max_width:
+        joined = joined[:max_width].rsplit(", ", 1)[0] + ", ..."
+    return f"  [{joined}]"
+
+
+def build_strain_models(sbml_path, edits, strains=None, check=False):
+    """Build one COBRApy model per strain by applying cumulative lineage edits.
+
+    For each requested strain, loads the base SBML file fresh and applies the
+    cumulative edit list from the lineage root down to (and including) that
+    strain. Edits without a ``"strain"`` field are treated as global edits and
+    prepended to every strain's cumulative list.
+
+    Parameters
+    ----------
+    sbml_path : str
+        Path to the base SBML file. Loaded fresh for each strain.
+    edits : list of dict
+        The full edit list. Edits with ``"strain"`` define the lineage tree;
+        edits without ``"strain"`` apply to every strain.
+    strains : list[str] | None
+        If given, only these strains are built. Defaults to all strains in the
+        lineage graph.
+    check : bool
+        If ``True``, run ``sanity_check`` on each model. Default ``False``.
+
+    Returns
+    -------
+    dict[str, cobra.Model]
+        Maps strain name to the edited model. Dict is in topological order
+        (root first, depth-first).
+
+    Raises
+    ------
+    ValueError
+        If a strain in *strains* is not in the lineage graph, or the graph is
+        invalid.
+    EditError
+        If any edit fails for any strain.
+
+    Examples
+    --------
+    >>> models = build_strain_models("iML1515.xml", edits)
+    >>> models["KJ073"].optimize().objective_value
+    0.37
+    """
+    global_edits = [e for e in edits if "strain" not in e]
+    tagged_edits  = [e for e in edits if "strain" in e]
+
+    parent_map, children_map, edits_by_strain, roots = _build_strain_graph(tagged_edits)
+
+    # Validate requested strains
+    if strains is not None:
+        unknown = [s for s in strains if s not in parent_map]
+        if unknown:
+            raise ValueError(
+                f"Strain(s) {unknown} not found in the lineage graph. "
+                f"Available strains: {sorted(parent_map)}."
+            )
+        if not strains:
+            return {}
+        target_set = set(strains)
+    else:
+        target_set = set(parent_map)
+
+    # Topological traversal order (root-first, DFS) so output dict reads naturally
+    topo_order = []
+    stack = list(roots)
+    while stack:
+        s = stack.pop(0)  # BFS-style for predictable sibling order
+        if s in target_set:
+            topo_order.append(s)
+        stack[:0] = children_map.get(s, [])  # prepend children for DFS
+
+    models = {}
+    for strain in topo_order:
+        cumulative = global_edits + _lineage_edits(strain, parent_map, edits_by_strain)
+        print(f"\n=== Strain: {strain} ===")
+        model = cobra.io.read_sbml_model(sbml_path)
+        if cumulative:
+            try:
+                log = apply_edits(model, cumulative)
+            except EditError as exc:
+                print(f"  Error building model for strain '{strain}'.")
+                raise
+            report(log)
+        else:
+            print("  (no edits applied)")
+        if check:
+            print()
+            sanity_check(model)
+        models[strain] = model
+
+    return models
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +554,147 @@ def transport_and_exchange_edits(met_id, met_name="", formula="", charge=0,
     print(f"  {exchange_id}: {ext_met_id} ->")
 
     return edits
+
+
+# ---------------------------------------------------------------------------
+# Strain lineage: internal helpers
+# ---------------------------------------------------------------------------
+
+def _build_strain_graph(edits):
+    """Parse and validate the strain lineage graph from a flat edit list.
+
+    Only edits that carry a ``"strain"`` field are considered. Edits without
+    ``"strain"`` are ignored by this function.
+
+    Parameters
+    ----------
+    edits : list of dict
+
+    Returns
+    -------
+    parent_map : dict[str, str | None]
+        Maps each strain name to its parent, or ``None`` for the root.
+        Strains referenced only as a ``"parent"`` value (with no own edits)
+        are included with an empty edit list.
+    children_map : dict[str, list[str]]
+        Maps each strain to its direct children (first-seen order).
+    edits_by_strain : dict[str, list[dict]]
+        Maps each strain to the edits that belong to it.
+    roots : list[str]
+        Strains whose parent is ``None``. Exactly one root is required.
+
+    Raises
+    ------
+    ValueError
+        If no strain-tagged edits are found, a strain has inconsistent parent
+        declarations, there is not exactly one root, or a cycle is detected.
+    """
+    # Step 1 — collect parent declarations and per-strain edit lists
+    parent_declarations = {}   # strain -> set of declared parents
+    edits_by_strain = {}
+
+    for edit in edits:
+        strain = edit.get("strain")
+        if strain is None:
+            continue
+        parent = edit.get("parent", None)
+        if parent == "":
+            parent = None
+
+        parent_declarations.setdefault(strain, set()).add(parent)
+        edits_by_strain.setdefault(strain, []).append(edit)
+
+    if not edits_by_strain:
+        raise ValueError(
+            "No strain-tagged edits found. Add 'strain' fields to your edits "
+            "or use apply_edits() directly for an untagged edit list."
+        )
+
+    # Step 2 — build parent_map, checking for consistency
+    parent_map = {}
+    for strain, parents in parent_declarations.items():
+        if len(parents) > 1:
+            declared = ", ".join(repr(p) for p in sorted(parents, key=str))
+            raise ValueError(
+                f"Strain '{strain}' has inconsistent parent declarations: "
+                f"{declared}. All edits for a strain must agree on the parent."
+            )
+        parent_map[strain] = next(iter(parents))
+
+    # Step 3 — add parent-only strains (referenced as "parent" but no own edits)
+    for strain_parent in list(parent_map.values()):
+        if strain_parent is not None and strain_parent not in parent_map:
+            parent_map[strain_parent] = None
+            edits_by_strain[strain_parent] = []
+
+    # Step 4 — find roots
+    roots = [s for s, p in parent_map.items() if p is None]
+    if len(roots) == 0:
+        raise ValueError(
+            "No root strain found. At least one strain must have parent=None "
+            "(or omit the 'parent' key)."
+        )
+    if len(roots) > 1:
+        raise ValueError(
+            f"Multiple root strains found: {roots}. Exactly one strain must "
+            "be the root (parent=None or 'parent' key absent)."
+        )
+
+    # Step 5 — build children_map
+    children_map = {s: [] for s in parent_map}
+    for strain, parent in parent_map.items():
+        if parent is not None:
+            children_map[parent].append(strain)
+
+    # Step 6 — cycle detection via BFS from root; verify all strains reachable
+    root = roots[0]
+    visited = set()
+    queue = [root]
+    while queue:
+        current = queue.pop()
+        if current in visited:
+            raise ValueError(
+                f"Cycle detected in strain lineage involving '{current}'."
+            )
+        visited.add(current)
+        queue.extend(children_map.get(current, []))
+
+    unreachable = set(parent_map) - visited
+    if unreachable:
+        raise ValueError(
+            f"Strains {sorted(unreachable)} are not reachable from root "
+            f"'{root}'. Check for cycles or multiple disconnected lineages."
+        )
+
+    return parent_map, children_map, edits_by_strain, roots
+
+
+def _lineage_edits(strain, parent_map, edits_by_strain):
+    """Return the cumulative flat edit list from the root down to *strain*.
+
+    Parameters
+    ----------
+    strain : str
+    parent_map : dict[str, str | None]
+    edits_by_strain : dict[str, list[dict]]
+
+    Returns
+    -------
+    list of dict
+        Root edits first, then each child's edits in ancestry order, ending
+        with *strain*'s own edits.
+    """
+    chain = []
+    current = strain
+    while current is not None:
+        chain.append(current)
+        current = parent_map[current]
+    chain.reverse()  # root-first
+
+    result = []
+    for s in chain:
+        result.extend(edits_by_strain.get(s, []))
+    return result
 
 
 # ---------------------------------------------------------------------------
