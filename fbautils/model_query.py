@@ -30,7 +30,12 @@ import cobra
 # ---------------------------------------------------------------------------
 
 class _PrettyList(list):
-    """List subclass whose repr is a pre-rendered summary."""
+    """List subclass whose repr is a pre-rendered summary.
+
+    ``_repr_pretty_`` is implemented because IPython's pretty printer
+    type-dispatches on ``list`` via MRO, which would otherwise produce a
+    truncated ``[{...}, {...}, ...]`` display and ignore ``__repr__``.
+    """
 
     def __init__(self, data, summary):
         super().__init__(data)
@@ -41,10 +46,16 @@ class _PrettyList(list):
 
     def __str__(self):
         return self._summary
+
+    def _repr_pretty_(self, p, cycle):
+        p.text(self._summary)
 
 
 class _PrettyDict(dict):
-    """Dict subclass whose repr is a pre-rendered summary."""
+    """Dict subclass whose repr is a pre-rendered summary.
+
+    See ``_PrettyList`` for why ``_repr_pretty_`` is defined.
+    """
 
     def __init__(self, data, summary):
         super().__init__(data)
@@ -55,6 +66,9 @@ class _PrettyDict(dict):
 
     def __str__(self):
         return self._summary
+
+    def _repr_pretty_(self, p, cycle):
+        p.text(self._summary)
 
 
 # ---------------------------------------------------------------------------
