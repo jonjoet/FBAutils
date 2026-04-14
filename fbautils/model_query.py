@@ -84,8 +84,9 @@ def _fuzzy_match(query, candidates, top_n=10):
         Search string.
     candidates : list of (str, str)
         Each entry is (id, name).
-    top_n : int
-        Maximum results to return.
+    top_n : int | None
+        Maximum results to return. ``None`` returns every match above the
+        score threshold.
 
     Returns
     -------
@@ -110,6 +111,8 @@ def _fuzzy_match(query, candidates, top_n=10):
             results.append({"id": cid, "name": cname or "", "score": round(score, 3)})
 
     results.sort(key=lambda r: r["score"], reverse=True)
+    if top_n is None:
+        return results
     return results[:top_n]
 
 
@@ -179,8 +182,9 @@ def search(model, query, kind="both", top_n=10):
         Search string (case-insensitive).
     kind : str
         "reactions", "metabolites", or "both".
-    top_n : int
-        Maximum results per category.
+    top_n : int | None
+        Maximum results per category. Pass ``None`` to return every match
+        above the fuzzy-score threshold (no cap).
 
     Returns
     -------
@@ -188,16 +192,23 @@ def search(model, query, kind="both", top_n=10):
         Keys: type, id, name, score.
     """
     results = []
+    total = 0
 
     if kind in ("reactions", "both"):
         candidates = [(r.id, r.name) for r in model.reactions]
-        for m in _fuzzy_match(query, candidates, top_n):
+        all_matches = _fuzzy_match(query, candidates, top_n=None)
+        total += len(all_matches)
+        capped = all_matches if top_n is None else all_matches[:top_n]
+        for m in capped:
             m["type"] = "reaction"
             results.append(m)
 
     if kind in ("metabolites", "both"):
         candidates = [(m.id, m.name) for m in model.metabolites]
-        for m in _fuzzy_match(query, candidates, top_n):
+        all_matches = _fuzzy_match(query, candidates, top_n=None)
+        total += len(all_matches)
+        capped = all_matches if top_n is None else all_matches[:top_n]
+        for m in capped:
             m["type"] = "metabolite"
             results.append(m)
 
@@ -208,6 +219,11 @@ def search(model, query, kind="both", top_n=10):
             ["Type", "ID", "Name", "Score"],
             [[r["type"], r["id"], r["name"], r["score"]] for r in results],
         )
+        if top_n is not None and total > len(results):
+            summary += (
+                f"\n\nShowing top {len(results)} of {total} matches "
+                f"(top_n={top_n} per category). Pass top_n=None to see all."
+            )
     else:
         summary = f"No matches for '{query}'."
 
