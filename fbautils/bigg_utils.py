@@ -10,7 +10,10 @@ Usage:
     from fbautils.bigg_utils import load_universal, search_universal, reaction_to_edits
 """
 
+import json
+
 import cobra
+from cobra.io.dict import model_from_dict
 
 from .model_query import search, reaction_info as _reaction_info, _fuzzy_match, _print_table
 
@@ -54,7 +57,10 @@ def load_universal(path, force_reload=False):
 
     print(f"Loading universal model from {path} (this may take a moment)...")
     if path.lower().endswith(".json"):
-        model = cobra.io.load_json_model(path)
+        with open(path, "r") as fh:
+            obj = json.load(fh)
+        _normalize_bigg_annotations(obj)
+        model = model_from_dict(obj)
     else:
         model = cobra.io.read_sbml_model(path)
     _universal_cache[path] = model
@@ -333,6 +339,38 @@ def _resolve_universal(sbml_path, universal):
     raise ValueError(
         "Provide either sbml_path or universal (pre-loaded model)."
     )
+
+
+def _normalize_bigg_annotations(obj):
+    """Convert BiGG JSON list-style annotations into dicts in-place.
+
+    The BiGG universal JSON stores annotations as lists of ``[key, value]``
+    pairs; cobra's ``model_from_dict`` requires dicts. Duplicate keys are
+    collapsed into a list of values so no identifiers are lost.
+    """
+    def fix(entries):
+        for entry in entries:
+            ann = entry.get("annotation")
+            if not isinstance(ann, list):
+                continue
+            as_dict = {}
+            for pair in ann:
+                if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+                    continue
+                key, value = pair
+                if key in as_dict:
+                    existing = as_dict[key]
+                    if isinstance(existing, list):
+                        existing.append(value)
+                    else:
+                        as_dict[key] = [existing, value]
+                else:
+                    as_dict[key] = value
+            entry["annotation"] = as_dict
+
+    fix(obj.get("metabolites", []))
+    fix(obj.get("reactions", []))
+    fix(obj.get("genes", []))
 
 
 def _infer_compartment(met_id, default="c"):
