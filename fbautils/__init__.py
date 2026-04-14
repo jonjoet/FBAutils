@@ -38,6 +38,7 @@ from .model_prep import (
     build_strain_models,
     strain_tree,
     print_strain_tree,
+    edits_to_markdown,
 )
 
 # -- bigg_utils: universal model integration --

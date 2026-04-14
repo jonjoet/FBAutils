@@ -286,7 +286,7 @@ def strain_tree(edits):
     return parent_map
 
 
-def print_strain_tree(edits):
+def print_strain_tree(edits, verbose=False):
     """Print an ASCII tree of strain relationships with per-node edit summaries.
 
     Each node in the tree shows the strain name and a summary of the edits
@@ -297,6 +297,10 @@ def print_strain_tree(edits):
     ----------
     edits : list of dict
         The full edit list. Edits without a ``"strain"`` field are ignored.
+    verbose : bool
+        If ``True``, each strain's own edits are listed as bullets beneath its
+        header line, showing edit type and key fields. Default ``False``
+        preserves the original compact layout.
 
     Raises
     ------
@@ -305,28 +309,55 @@ def print_strain_tree(edits):
 
     Example output
     --------------
-    WT  (base model, no own edits)
-    └── KJ060  [ldhA KO, adhE KO, set EX_glc__D_e bounds]
-        ├── KJ073  [focA KO, pflB KO, mgsA KO]
-        └── KJ134  [poxB KO, pck overexpression]
+    Default (``verbose=False``)::
+
+        WT  (base model, no own edits)
+        └── KJ060  [ldhA KO, adhE KO, set EX_glc__D_e bounds]
+            ├── KJ073  [focA KO, pflB KO, mgsA KO]
+            └── KJ134  [poxB KO, pck overexpression]
+
+    Verbose (``verbose=True``)::
+
+        WT  (base model, no own edits)
+        └── KJ060  [ldhA KO — eliminate D-lactate, ...]
+            • knockout_gene b1380 — ldhA KO — eliminate D-lactate
+            • knockout_gene b1241 — adhE KO — eliminate ethanol
+            ├── KJ073  [focA KO, pflB KO, mgsA KO]
+                • knockout_gene b0904 — focA KO — block formate channel
     """
+    for line in _render_strain_tree_lines(edits, verbose=verbose):
+        print(line)
+
+
+def _render_strain_tree_lines(edits, verbose=False):
+    """Build the strain tree as a list of strings (shared by print + markdown)."""
     parent_map, children_map, edits_by_strain, roots = _build_strain_graph(edits)
     root = roots[0]
+    out = []
+
+    def _bullets(strain, prefix):
+        if not verbose:
+            return
+        for edit in edits_by_strain.get(strain, []):
+            out.append(f"{prefix}• {_format_edit_line(edit)}")
 
     def _render(strain, prefix, is_last):
         connector = "└── " if is_last else "├── "
         annotation = _format_edit_summary(edits_by_strain.get(strain, []))
-        print(prefix + connector + strain + annotation)
+        out.append(prefix + connector + strain + annotation)
         child_prefix = prefix + ("    " if is_last else "│   ")
+        _bullets(strain, child_prefix)
         children = children_map.get(strain, [])
         for i, child in enumerate(children):
             _render(child, child_prefix, i == len(children) - 1)
 
     annotation = _format_edit_summary(edits_by_strain.get(root, []))
-    print(root + annotation)
+    out.append(root + annotation)
+    _bullets(root, "")
     children = children_map.get(root, [])
     for i, child in enumerate(children):
         _render(child, "", i == len(children) - 1)
+    return out
 
 
 def _format_edit_summary(strain_edits, max_width=72):
@@ -345,6 +376,179 @@ def _format_edit_summary(strain_edits, max_width=72):
     if len(joined) > max_width:
         joined = joined[:max_width].rsplit(", ", 1)[0] + ", ..."
     return f"  [{joined}]"
+
+
+def _format_edit_details(edit):
+    """Return a bare, type-specific detail string for an edit.
+
+    Used by the verbose tree line and markdown Details column. Returns an
+    empty string for edit types whose ID alone identifies the edit.
+    """
+    etype = edit.get("type")
+    if etype == "set_bounds":
+        return f"[{edit.get('lower', '?')}, {edit.get('upper', '?')}]"
+    if etype == "add_reaction":
+        mets = edit.get("metabolites", {})
+        return ", ".join(f"{k}:{v}" for k, v in mets.items())
+    if etype == "swap_cofactor":
+        return f"{edit.get('from_met', '?')} → {edit.get('to_met', '?')}"
+    if etype == "add_metabolite":
+        return f"{edit.get('formula', '?')} @ {edit.get('compartment', '?')}"
+    if etype == "update_metabolite":
+        updated = [k for k in ("formula", "name", "charge", "compartment") if k in edit]
+        return ", ".join(updated)
+    return ""
+
+
+def _format_edit_line(edit):
+    """Format one edit as a single-line string for verbose tree bullets."""
+    etype = edit.get("type", "?")
+    eid = edit.get("id") or edit.get("reaction") or edit.get("metabolite") or "?"
+    details = _format_edit_details(edit)
+    reason = edit.get("reason", "")
+    line = f"{etype} {eid}"
+    if details:
+        if etype in ("add_reaction", "add_metabolite", "update_metabolite"):
+            line += f" ({details})"
+        else:
+            line += f" {details}"
+    if reason:
+        line += f" — {reason}"
+    return line
+
+
+def edits_to_markdown(edits, path=None, title=None):
+    """Generate a markdown summary of an edit list.
+
+    When edits carry ``"strain"`` fields, the document has:
+
+    - a fenced lineage tree at the top,
+    - optional Global edits section (for untagged edits),
+    - one ``## Strain: X (parent: Y)`` section per strain with a 5-column
+      table of that strain's own edits, in root-first topological order,
+    - a flat ``## All edits`` table at the bottom with Strain + Parent
+      columns for quick scanning.
+
+    When no edit carries a ``"strain"`` field, the Lineage and per-strain
+    sections are omitted; the document is the title plus a single flat
+    table (without Strain/Parent columns).
+
+    Parameters
+    ----------
+    edits : list of dict
+    path : str | None
+        If given, also writes the markdown to this file.
+    title : str | None
+        Level-1 heading. Defaults to ``"Edit history"``.
+
+    Returns
+    -------
+    str
+        The generated markdown document.
+    """
+    title = title or "Edit history"
+    has_strain = any("strain" in e for e in edits)
+    lines = [f"# {title}", ""]
+
+    if has_strain:
+        tagged_edits = [e for e in edits if "strain" in e]
+        global_edits = [e for e in edits if "strain" not in e]
+        parent_map, children_map, edits_by_strain, roots = _build_strain_graph(tagged_edits)
+
+        lines.append("## Lineage")
+        lines.append("")
+        lines.append("```")
+        lines.extend(_render_strain_tree_lines(tagged_edits, verbose=False))
+        lines.append("```")
+        lines.append("")
+
+        if global_edits:
+            lines.append("## Global edits (applied to all strains)")
+            lines.append("")
+            lines.extend(_markdown_per_strain_table(global_edits))
+            lines.append("")
+
+        topo_order = []
+        stack = list(roots)
+        while stack:
+            s = stack.pop(0)
+            topo_order.append(s)
+            stack[:0] = children_map.get(s, [])
+
+        for strain in topo_order:
+            parent = parent_map.get(strain)
+            suffix = "(root)" if parent is None else f"(parent: {parent})"
+            lines.append(f"## Strain: {strain} {suffix}")
+            lines.append("")
+            own_edits = edits_by_strain.get(strain, [])
+            if not own_edits:
+                lines.append("(base model, no own edits)")
+            else:
+                lines.extend(_markdown_per_strain_table(own_edits))
+            lines.append("")
+
+        lines.append("## All edits")
+        lines.append("")
+        lines.extend(_markdown_flat_table(edits, include_strain=True))
+    else:
+        lines.extend(_markdown_flat_table(edits, include_strain=False))
+
+    text = "\n".join(lines).rstrip() + "\n"
+    if path is not None:
+        with open(path, "w") as f:
+            f.write(text)
+    return text
+
+
+def _md_escape(s):
+    """Escape pipes and collapse newlines so cells don't break the table."""
+    return str(s).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+
+def _markdown_per_strain_table(strain_edits):
+    """Build a 5-column markdown table for one strain's (or global) edits."""
+    headers = ["#", "Type", "ID / Reaction", "Details", "Reason"]
+    rows = []
+    for i, edit in enumerate(strain_edits, 1):
+        etype = edit.get("type", "?")
+        eid = edit.get("id") or edit.get("reaction") or edit.get("metabolite") or "?"
+        details = _format_edit_details(edit)
+        reason = edit.get("reason", "")
+        rows.append([str(i), etype, eid, details, reason])
+    return _md_table_lines(headers, rows)
+
+
+def _markdown_flat_table(edits, include_strain):
+    """Build the flat edit table. Adds Strain + Parent columns when requested."""
+    if include_strain:
+        headers = ["#", "Strain", "Parent", "Type", "ID / Reaction", "Details", "Reason"]
+    else:
+        headers = ["#", "Type", "ID / Reaction", "Details", "Reason"]
+    rows = []
+    for i, edit in enumerate(edits, 1):
+        etype = edit.get("type", "?")
+        eid = edit.get("id") or edit.get("reaction") or edit.get("metabolite") or "?"
+        details = _format_edit_details(edit)
+        reason = edit.get("reason", "")
+        if include_strain:
+            strain = edit.get("strain", "")
+            parent = edit.get("parent", "") or ""
+            rows.append([str(i), strain, parent, etype, eid, details, reason])
+        else:
+            rows.append([str(i), etype, eid, details, reason])
+    return _md_table_lines(headers, rows)
+
+
+def _md_table_lines(headers, rows):
+    """Return a markdown table as a list of lines (header, separator, rows)."""
+    escaped = [[_md_escape(c) for c in row] for row in rows]
+    out = [
+        "| " + " | ".join(headers) + " |",
+        "|" + "|".join(["---"] * len(headers)) + "|",
+    ]
+    for row in escaped:
+        out.append("| " + " | ".join(row) + " |")
+    return out
 
 
 def build_strain_models(sbml_path, edits, strains=None, check=False):
