@@ -500,6 +500,65 @@ def edits_to_markdown(edits, path=None, title=None):
     return text
 
 
+def annotate_edits_interactively(edits, reasons=None, skip_annotated=True,
+                                 prompt_fn=input):
+    """Walk an edit list and attach a reason to each edit.
+
+    Prints a one-line summary of each edit and prompts for a reason via
+    ``input()``. The response is written to ``edit["reason"]``. An empty
+    response leaves the existing reason unchanged. Modifies ``edits`` in place.
+
+    For non-interactive replay (e.g. re-running a notebook cell), pass the
+    returned ``reasons`` dict back in via the ``reasons`` parameter.
+
+    Parameters
+    ----------
+    edits : list of dict
+        Edit list (e.g. from ``pathway_to_edits``). Modified in place.
+    reasons : dict, optional
+        Map of edit key (``id`` / ``reaction`` / ``metabolite``) to reason.
+        When a key is present, its value is used without prompting.
+    skip_annotated : bool
+        If True (default), edits that already have a non-empty ``reason``
+        are skipped.
+    prompt_fn : callable
+        Override for ``input`` (useful for testing).
+
+    Returns
+    -------
+    dict
+        Map of edit key to reason, covering every edit whose reason was set
+        or already present. Save and pass back in as ``reasons=`` to replay.
+    """
+    reasons = dict(reasons) if reasons else {}
+    out = {}
+
+    for edit in edits:
+        key = edit.get("id") or edit.get("reaction") or edit.get("metabolite")
+        if key is None:
+            key = f"{edit.get('type', '?')}#{id(edit)}"
+
+        existing = edit.get("reason", "")
+        if skip_annotated and existing:
+            out[key] = existing
+            continue
+
+        if key in reasons:
+            edit["reason"] = reasons[key]
+            out[key] = reasons[key]
+            continue
+
+        print(_format_edit_line(edit))
+        response = prompt_fn("  reason> ").strip()
+        if response:
+            edit["reason"] = response
+            out[key] = response
+        elif existing:
+            out[key] = existing
+
+    return out
+
+
 def _md_escape(s):
     """Escape pipes and collapse newlines so cells don't break the table."""
     return str(s).replace("|", "\\|").replace("\n", " ").replace("\r", " ")

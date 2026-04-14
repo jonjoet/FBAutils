@@ -51,6 +51,7 @@ Apply a list of recorded edits to a COBRApy model, with an audit trail.
 | `strain_tree(edits)` | Return `{strain: parent}` map from a strain-tagged edit list |
 | `print_strain_tree(edits, verbose=False)` | Print an ASCII tree of strain relationships and per-node edits; `verbose=True` lists each strain's own edits as bullets |
 | `edits_to_markdown(edits, path=None, title=None)` | Return a markdown summary: lineage tree, per-strain tables, and a flat table of all edits |
+| `annotate_edits_interactively(edits, reasons=None, ...)` | Walk an edit list and prompt for a `reason` per edit; returns a dict for non-interactive replay |
 
 Edit types:
 
@@ -272,6 +273,24 @@ edits = fbautils.reaction_to_edits(
 )
 model = fbautils.load_and_edit("my_model.xml", edits)
 ```
+
+## Annotating a generated edit list
+
+`pathway_to_edits` produces many edits sharing a single `reason`. To attach a
+per-edit reason, walk the list with `annotate_edits_interactively`:
+
+```python
+edits = fbautils.pathway_to_edits(["FUM", "MDH", "SUCDi"], universal=uni)
+
+# Prompts for a reason per edit; writes to edit["reason"] in place
+reasons = fbautils.annotate_edits_interactively(edits)
+
+# Save `reasons` alongside the notebook. On re-run, pass it back to skip prompts:
+fbautils.annotate_edits_interactively(edits, reasons=reasons)
+```
+
+By default, edits that already have a non-empty `reason` are skipped. Pass
+`skip_annotated=False` to re-prompt for everything.
 
 ## Checking pathway connectivity after edits
 

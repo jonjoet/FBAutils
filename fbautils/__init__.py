@@ -39,6 +39,7 @@ from .model_prep import (
     strain_tree,
     print_strain_tree,
     edits_to_markdown,
+    annotate_edits_interactively,
 )
 
 # -- bigg_utils: universal model integration --
