@@ -49,7 +49,8 @@ Apply a list of recorded edits to a COBRApy model, with an audit trail.
 | `transport_and_exchange_edits(met_id, ...)` | Generate transport + exchange edits for a metabolite |
 | `build_strain_models(sbml_path, edits, ...)` | Build one model per strain from a shared lineage edit list |
 | `strain_tree(edits)` | Return `{strain: parent}` map from a strain-tagged edit list |
-| `print_strain_tree(edits)` | Print an ASCII tree of strain relationships and per-node edits |
+| `print_strain_tree(edits, verbose=False)` | Print an ASCII tree of strain relationships and per-node edits; `verbose=True` lists each strain's own edits as bullets |
+| `edits_to_markdown(edits, path=None, title=None)` | Return a markdown summary: lineage tree, per-strain tables, and a flat table of all edits |
 
 Edit types:
 
@@ -228,6 +229,34 @@ models["KJ134"].optimize().objective_value
 ```
 
 `"strain"` and `"parent"` are optional — edits without them work exactly as before. Edits without `"strain"` in a `build_strain_models` call are treated as global edits and applied to every strain. `report()` automatically adds a **Strain** column when any logged edit carries the field.
+
+### Exporting a human-readable summary
+
+For a denser terminal view, `print_strain_tree` has a `verbose=True` mode that lists each strain's own edits as bullets with the full type + key fields:
+
+```python
+fbautils.print_strain_tree(edits, verbose=True)
+# WT  [Maximize succinate export, Glucose-limited aerobic media]
+# • set_objective EX_succ_e — Maximize succinate export
+# • set_bounds EX_glc__D_e [-10, 1000] — Glucose-limited aerobic media
+# └── KJ060  [ldhA KO — eliminate D-lactate, ...]
+#     • knockout_gene b1380 — ldhA KO — eliminate D-lactate
+#     • knockout_gene b1241 — adhE KO — eliminate ethanol
+#     • knockout_gene b2296 — ackA KO — reduce acetate
+#     └── KJ073  [focA KO — block formate channel, ...]
+#         • knockout_gene b0904 — focA KO — block formate channel
+#         ...
+```
+
+For a sharable file (good on GitHub, in a PR description, or rendered in a notebook), `edits_to_markdown` produces a full document with the lineage tree at the top, one table per strain in topological order, and a flat table of every edit at the bottom:
+
+```python
+md = fbautils.edits_to_markdown(edits,
+                                path="succinate_history.md",
+                                title="Succinate lineage")
+```
+
+When `edits` contains no `"strain"` fields, the Lineage and per-strain sections are omitted — the output is just the title and a single flat table.
 
 ## Importing from BiGG with ID remapping
 
