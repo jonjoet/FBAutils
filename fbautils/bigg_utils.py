@@ -3,7 +3,7 @@ bigg_utils.py — Browse and import reactions from the BiGG universal model.
 
 Usage:
     import fbautils
-    uni = fbautils.load_universal("path/to/bigg_universal.xml")
+    uni = fbautils.load_universal("path/to/universal_model.json")
     fbautils.search_universal("fumarase", universal=uni)
 
     # Or import individual functions:
@@ -26,16 +26,22 @@ _universal_cache = {}
 # Public API
 # ---------------------------------------------------------------------------
 
-def load_universal(sbml_path, force_reload=False):
-    """Load the BiGG universal model from an SBML file.
+def load_universal(path, force_reload=False):
+    """Load the BiGG universal model from disk.
+
+    The BiGG universal model is distributed as JSON
+    (``universal_model.json``), though SBML files are also supported.
+    The loader is chosen from the file extension: ``.json`` uses
+    ``cobra.io.load_json_model``; anything else falls back to
+    ``cobra.io.read_sbml_model``.
 
     The model is cached after the first load so subsequent calls return
     instantly. Pass ``force_reload=True`` to re-read from disk.
 
     Parameters
     ----------
-    sbml_path : str
-        Path to the universal model SBML file.
+    path : str
+        Path to the universal model file (``.json`` or SBML).
     force_reload : bool
         If True, reload even if already cached.
 
@@ -43,12 +49,15 @@ def load_universal(sbml_path, force_reload=False):
     -------
     cobra.Model
     """
-    if sbml_path in _universal_cache and not force_reload:
-        return _universal_cache[sbml_path]
+    if path in _universal_cache and not force_reload:
+        return _universal_cache[path]
 
-    print(f"Loading universal model from {sbml_path} (this may take a moment)...")
-    model = cobra.io.read_sbml_model(sbml_path)
-    _universal_cache[sbml_path] = model
+    print(f"Loading universal model from {path} (this may take a moment)...")
+    if path.lower().endswith(".json"):
+        model = cobra.io.load_json_model(path)
+    else:
+        model = cobra.io.read_sbml_model(path)
+    _universal_cache[path] = model
     print(f"  Loaded: {len(model.reactions)} reactions, "
           f"{len(model.metabolites)} metabolites")
     return model

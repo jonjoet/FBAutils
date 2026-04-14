@@ -28,7 +28,7 @@ fbautils.exchanges(model)
 fbautils.metabolite_reactions(model, "pyr_c")
 
 # Add a reaction from the BiGG universal model
-uni = fbautils.load_universal("bigg_universal.xml")
+uni = fbautils.load_universal("universal_model.json")
 fbautils.search_universal("fumarase", universal=uni)
 new_edits = fbautils.reaction_to_edits("FUM", universal=uni,
                                         reason="Add fumarase from BiGG")
@@ -102,7 +102,7 @@ Browse and import reactions from the BiGG universal model.
 
 | Function | Description |
 |----------|-------------|
-| `load_universal(sbml_path)` | Load and cache the universal model |
+| `load_universal(path)` | Load and cache the universal model (JSON or SBML) |
 | `search_universal(query, ...)` | Fuzzy search the universal model |
 | `reaction_detail(rxn_id, ...)` | Full details of a universal reaction |
 | `check_metabolite_overlap(rxn_id, model, ...)` | Which metabolites already exist in your model |
@@ -263,7 +263,7 @@ When `edits` contains no `"strain"` fields, the Lineage and per-strain sections 
 When the target model uses non-standard metabolite IDs, use the `replacement` dict to remap them before the edits are generated:
 
 ```python
-uni = fbautils.load_universal("bigg_universal.xml")
+uni = fbautils.load_universal("universal_model.json")
 
 edits = fbautils.reaction_to_edits(
     "HEX1", universal=uni,
