@@ -447,12 +447,12 @@ def edits_to_markdown(edits, path=None, title=None):
         The generated markdown document.
     """
     title = title or "Edit history"
-    has_strain = any("strain" in e for e in edits)
+    has_strain = any(e.get("strain") for e in edits)
     lines = [f"# {title}", ""]
 
     if has_strain:
-        tagged_edits = [e for e in edits if "strain" in e]
-        global_edits = [e for e in edits if "strain" not in e]
+        tagged_edits = [e for e in edits if e.get("strain")]
+        global_edits = [e for e in edits if not e.get("strain")]
         parent_map, children_map, edits_by_strain, roots = _build_strain_graph(tagged_edits)
 
         lines.append("## Lineage")
@@ -778,7 +778,7 @@ def build_strain_models(sbml_path, edits, strains=None, check=False):
 
     models = {}
     for strain in topo_order:
-        cumulative = global_edits + _lineage_edits(strain, parent_map, edits_by_strain)
+        cumulative = _lineage_edits(strain, parent_map, edits_by_strain) + global_edits
         print(f"\n=== Strain: {strain} ===")
         model = cobra.io.read_sbml_model(sbml_path)
         if cumulative:
