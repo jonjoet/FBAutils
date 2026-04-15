@@ -22,7 +22,7 @@ from .model_query import _suggest_id
 # Edit type schemas: maps type name -> list of required fields
 # ---------------------------------------------------------------------------
 
-_EDIT_SCHEMAS = {
+_REQUIRED_FIELDS = {
     "remove_reaction":   ["id"],
     "knockout_gene":     ["id"],
     "set_bounds":        ["reaction", "lower", "upper"],
@@ -1065,12 +1065,12 @@ def _apply_one(model, edit):
     """Dispatch a single edit dict to the appropriate handler."""
     etype = edit.get("type")
 
-    if etype not in _EDIT_SCHEMAS:
+    if etype not in _REQUIRED_FIELDS:
         return {
             "edit": edit,
             "status": "error",
             "message": f"Unknown edit type '{etype}'. "
-                       f"Valid types: {', '.join(sorted(_EDIT_SCHEMAS))}",
+                       f"Valid types: {', '.join(sorted(_REQUIRED_FIELDS))}",
             "previous_state": None,
         }
 
@@ -1083,7 +1083,7 @@ def _apply_one(model, edit):
             "previous_state": None,
         }
 
-    for field in _EDIT_SCHEMAS[etype]:
+    for field in _REQUIRED_FIELDS[etype]:
         if field not in edit:
             return {
                 "edit": edit,
