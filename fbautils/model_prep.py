@@ -500,6 +500,103 @@ def edits_to_markdown(edits, path=None, title=None):
     return text
 
 
+# Per-type field schemas. Field order determines pprint output order.
+# Apply handlers treat missing and None-valued optional fields identically,
+# so expanded edits round-trip through apply_edits unchanged.
+_EDIT_SCHEMAS = {
+    "remove_reaction":   ["type", "id",
+                          "reason", "strain", "parent"],
+    "knockout_gene":     ["type", "id",
+                          "reason", "strain", "parent"],
+    "set_bounds":        ["type", "reaction", "lower", "upper",
+                          "reason", "strain", "parent"],
+    "add_reaction":      ["type", "id", "name", "metabolites", "bounds",
+                          "gene_reaction_rule", "subsystem", "skip_if_exists",
+                          "reason", "strain", "parent"],
+    "add_metabolite":    ["type", "id", "name", "formula", "compartment", "charge",
+                          "skip_if_exists",
+                          "reason", "strain", "parent"],
+    "update_metabolite": ["type", "id", "formula", "name", "charge", "compartment",
+                          "reason", "strain", "parent"],
+    "add_sink":          ["type", "metabolite", "id", "name", "bounds",
+                          "skip_if_exists",
+                          "reason", "strain", "parent"],
+    "swap_cofactor":     ["type", "reaction", "from_met", "to_met",
+                          "reason", "strain", "parent"],
+    "set_objective":     ["type", "reaction",
+                          "reason", "strain", "parent"],
+}
+
+
+def edit_template(edit_type):
+    """Return a blank edit dict with every legitimate field set to None.
+
+    Useful together with ``pprint`` as a fillable form when hand-writing
+    edits: print the template, copy into a cell, fill in values.
+
+    Parameters
+    ----------
+    edit_type : str
+        One of the supported edit types (see ``_EDIT_SCHEMAS`` keys).
+
+    Returns
+    -------
+    dict
+        A dict whose ``"type"`` is set and all other fields are ``None``.
+    """
+    if edit_type not in _EDIT_SCHEMAS:
+        valid = ", ".join(sorted(_EDIT_SCHEMAS))
+        raise ValueError(f"Unknown edit type {edit_type!r}. Valid types: {valid}")
+    return {k: (edit_type if k == "type" else None) for k in _EDIT_SCHEMAS[edit_type]}
+
+
+def expand_edits_to_form(edits):
+    """Return copies of ``edits`` with every legitimate field present.
+
+    Missing fields are filled with ``None``; existing values are preserved.
+    Any extra keys not in the schema are kept at the end of each dict.
+
+    Intended to be printed with ``pprint`` so the edit list reads like a
+    fillable form — users can see every legitimate field per edit type, edit
+    the output in a cell, and reassign. ``apply_edits`` treats a field set
+    to ``None`` the same as a missing field, so expanded edits apply cleanly.
+
+    Parameters
+    ----------
+    edits : list of dict
+
+    Returns
+    -------
+    list of dict
+        New list of new dicts; the input is not modified.
+
+    Examples
+    --------
+    >>> from pprint import pprint
+    >>> pprint(expand_edits_to_form(edits), sort_dicts=False, width=100)
+    """
+    out = []
+    for edit in edits:
+        etype = edit.get("type")
+        if etype not in _EDIT_SCHEMAS:
+            out.append(dict(edit))
+            continue
+        schema = _EDIT_SCHEMAS[etype]
+        expanded = {}
+        for k in schema:
+            if k == "type":
+                expanded[k] = etype
+            elif k in edit:
+                expanded[k] = edit[k]
+            else:
+                expanded[k] = None
+        for k, v in edit.items():
+            if k not in expanded:
+                expanded[k] = v
+        out.append(expanded)
+    return out
+
+
 def annotate_edits_interactively(edits, reasons=None, skip_annotated=True,
                                  prompt_fn=input):
     """Walk an edit list and attach a reason to each edit.
@@ -1093,13 +1190,13 @@ def _add_reaction(model, edit):
         raise ValueError(f"Reaction '{rid}' already exists in model.")
 
     rxn = cobra.Reaction(rid)
-    rxn.name = edit.get("name", "")
+    rxn.name = edit.get("name") or ""
     rxn.lower_bound = edit["bounds"][0]
     rxn.upper_bound = edit["bounds"][1]
 
-    if "gene_reaction_rule" in edit:
+    if edit.get("gene_reaction_rule") is not None:
         rxn.gene_reaction_rule = edit["gene_reaction_rule"]
-    if "subsystem" in edit:
+    if edit.get("subsystem") is not None:
         rxn.subsystem = edit["subsystem"]
 
     # Build metabolite dict — metabolites must already exist in the model
@@ -1162,9 +1259,9 @@ def _add_metabolite(model, edit):
         mid,
         formula=edit["formula"],
         compartment=edit["compartment"],
-        name=edit.get("name", mid),
+        name=edit.get("name") or mid,
     )
-    if "charge" in edit:
+    if edit.get("charge") is not None:
         met.charge = edit["charge"]
 
     model.add_metabolites([met])
@@ -1187,7 +1284,7 @@ def _update_metabolite(model, edit):
         raise KeyError(f"Metabolite '{mid}' not found in model.{hint}")
 
     updatable = ("formula", "name", "charge", "compartment")
-    fields_to_update = {k: edit[k] for k in updatable if k in edit}
+    fields_to_update = {k: edit[k] for k in updatable if edit.get(k) is not None}
 
     if not fields_to_update:
         raise ValueError(

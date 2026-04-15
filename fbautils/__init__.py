@@ -40,6 +40,8 @@ from .model_prep import (
     print_strain_tree,
     edits_to_markdown,
     annotate_edits_interactively,
+    edit_template,
+    expand_edits_to_form,
 )
 
 # -- bigg_utils: universal model integration --

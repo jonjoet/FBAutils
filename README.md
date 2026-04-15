@@ -52,6 +52,8 @@ Apply a list of recorded edits to a COBRApy model, with an audit trail.
 | `print_strain_tree(edits, verbose=False)` | Print an ASCII tree of strain relationships and per-node edits; `verbose=True` lists each strain's own edits as bullets |
 | `edits_to_markdown(edits, path=None, title=None)` | Return a markdown summary: lineage tree, per-strain tables, and a flat table of all edits |
 | `annotate_edits_interactively(edits, reasons=None, ...)` | Walk an edit list and prompt for a `reason` per edit; returns a dict for non-interactive replay |
+| `edit_template(edit_type)` | Return a blank edit dict with all legitimate fields set to `None` — a fillable form |
+| `expand_edits_to_form(edits)` | Copy each edit with every legitimate field present (`None` for unset); pairs with `pprint` to edit-in-place |
 
 Edit types:
 
@@ -273,6 +275,42 @@ edits = fbautils.reaction_to_edits(
 )
 model = fbautils.load_and_edit("my_model.xml", edits)
 ```
+
+## Editing edit lists as a form
+
+A generated edit list (from `pathway_to_edits`, `reaction_to_edits`, or
+`transport_and_exchange_edits`) only includes the fields the generator had
+values for. If you want to fill in optional fields (name, gene_reaction_rule,
+subsystem, charge, …) after the fact, `expand_edits_to_form` returns copies
+with every legitimate field for each edit type present — unset fields default
+to `None`. Printed with `pprint`, the result reads like a form you can edit
+in place:
+
+```python
+from pprint import pprint
+
+edits = fbautils.pathway_to_edits(["FUM", "MDH"], universal=uni)
+
+form = fbautils.expand_edits_to_form(edits)
+pprint(form, sort_dicts=False, width=100)
+# [{'type': 'add_metabolite',
+#   'id': 'fum_c',
+#   'name': None,
+#   'formula': 'C4H2O4',
+#   'compartment': 'c',
+#   'charge': None,
+#   'skip_if_exists': True,
+#   'reason': None,
+#   'strain': None,
+#   'parent': None},
+#  ...]
+```
+
+Copy the output into a cell, fill in the `None`s you care about, reassign
+to `edits`, and pass to `load_and_edit`. Apply handlers treat `None` the
+same as absent, so expanded edits round-trip cleanly.
+
+For a single blank edit of a given type, use `edit_template("add_reaction")`.
 
 ## Annotating a generated edit list
 
