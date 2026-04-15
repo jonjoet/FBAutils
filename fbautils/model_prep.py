@@ -748,8 +748,8 @@ def build_strain_models(sbml_path, edits, strains=None, check=False):
     >>> models["KJ073"].optimize().objective_value
     0.37
     """
-    global_edits = [e for e in edits if "strain" not in e]
-    tagged_edits  = [e for e in edits if "strain" in e]
+    global_edits = [e for e in edits if not e.get("strain")]
+    tagged_edits  = [e for e in edits if e.get("strain")]
 
     parent_map, children_map, edits_by_strain, roots = _build_strain_graph(tagged_edits)
 
