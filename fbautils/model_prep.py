@@ -497,6 +497,7 @@ def edits_to_markdown(edits, path=None, title=None):
     if path is not None:
         with open(path, "w") as f:
             f.write(text)
+        return None
     return text
 
 

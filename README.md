@@ -120,6 +120,43 @@ Browse and import reactions from the BiGG universal model.
 - `model=my_model` — automatically skips reactions already present in the target model.
 - `avoid_list=["RXN1", "RXN2"]` — unconditionally skips specific reaction IDs.
 
+### flux_analysis — Analyze solved models
+
+Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc.). Returns DataFrames suitable for further analysis or as input to the `plotting` module.
+
+| Function | Description |
+|----------|-------------|
+| `reaction_fluxes(model, solution, reaction_ids)` | DataFrame of reaction details with solved flux values |
+| `boundary_flows(model, solution, biomass_rxn_id, ...)` | All inputs and outputs including biomass, at element or compound level |
+| `branch_point_flows(model, solution, met_id, ...)` | Flux contributions at a single metabolite branch point |
+| `element_balance_check(model, solution, biomass_rxn_id)` | Element conservation check across model boundaries |
+
+**`boundary_flows` options**:
+- `by_element=True` (default) — decompose flows into per-element atom flows. `by_element=False` gives per-compound flows instead.
+- `elements=["C", "N"]` — filter to specific elements (only with `by_element=True`).
+- `biomass_residual=True` — compute biomass as residual (uptake − secretion) when the biomass reaction has pseudo-metabolites without formulas.
+- `exclude_mets={"h2o_e", "h_e"}` — exclude specific metabolites from boundary flows.
+
+**`branch_point_flows` options**:
+- `by_element=True` (default) — per-element atom flows. `by_element=False` gives per-reaction compound-level flows.
+- `elements=["C"]` — filter elements (only with `by_element=True`).
+- `threshold=1e-8` — ignore fluxes below this magnitude.
+
+`ELEMENT_COLORS` is a dict mapping element symbols to RGBA color strings, shared with the plotting module.
+
+### plotting — Plotly visualizations
+
+All functions take a DataFrame from `flux_analysis` and return a `plotly.graph_objects.Figure`. Requires [Plotly](https://plotly.com/python/).
+
+| Function | Input | Description |
+|----------|-------|-------------|
+| `plot_boundary_sankey(df, ...)` | `boundary_flows(by_element=True)` | Sankey: uptake → Metabolism → secretion/biomass, colored by element |
+| `plot_branch_waterfall(df, ...)` | `branch_point_flows` | Waterfall: producers step up, consumers step down, residual bar |
+| `plot_branch_diverging(df, ...)` | `branch_point_flows` | Diverging horizontal bars, stacked by element if available |
+| `plot_branch_sankey(df, ...)` | `branch_point_flows` | Sankey: producing → metabolite → consuming reactions |
+
+All branch point plots auto-detect element vs compound mode from the DataFrame columns.
+
 ## Edit list format
 
 Edits are plain Python dicts. Keep them in your notebook, a `.py` file, or wherever makes sense:

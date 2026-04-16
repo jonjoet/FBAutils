@@ -53,3 +53,20 @@ from .bigg_utils import (
     reaction_to_edits,
     pathway_to_edits,
 )
+
+# -- flux_analysis: analyze solved models --
+from .flux_analysis import (
+    ELEMENT_COLORS,
+    reaction_fluxes,
+    boundary_flows,
+    branch_point_flows,
+    element_balance_check,
+)
+
+# -- plotting: Plotly visualizations (requires plotly) --
+from .plotting import (
+    plot_boundary_sankey,
+    plot_branch_waterfall,
+    plot_branch_diverging,
+    plot_branch_sankey,
+)
