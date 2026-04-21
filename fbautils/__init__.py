@@ -78,3 +78,9 @@ from .pareto_fva import (
     plot_abs_max_trajectory,
     drop_objective_reactions,
 )
+
+# -- fva_map: two-thickness FVA pathway visualization --
+from .fva_map import (
+    render_fva_map,
+    render_fva_map_mpl,
+)

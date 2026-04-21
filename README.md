@@ -8,8 +8,8 @@ Copy the `fbautils/` folder next to your notebook and `import fbautils`.
 
 - Python 3.9+
 - [COBRApy](https://github.com/opencobra/cobrapy)
-- [Plotly](https://plotly.com/python/) — for `input_output_flows` plotting functions
-- [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/) — for `pareto_fva` plotting and regression
+- [Plotly](https://plotly.com/python/) — for `input_output_flows` and `fva_map` plotting functions
+- [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/) — for `pareto_fva` plotting/regression and `fva_map` static export
 
 ## Quick start
 
@@ -203,6 +203,40 @@ ko   = fbautils.drop_objective_reactions(ko, "BIOMASS", "EX_succ_e")
 
 fbautils.plot_reaction_envelope(sweep, ko.index[:3].tolist())
 fbautils.plot_abs_max_trajectory(sweep_m, ko.index[:3].tolist())
+```
+
+### fva_map — Two-thickness FVA pathway visualization
+
+Render FVA results on an Escher-style pathway map with a two-thickness encoding: each reaction gets an outer trace scaled to |max flux| (the flexibility envelope) and an inner trace scaled to |min flux| (the guaranteed flux). Colors encode direction (forward vs reverse). Tight FVA looks like a single line; loose FVA shows a visible halo or outline around a thinner core.
+
+Requires an Escher JSON map file (`[header, {reactions, nodes, canvas, ...}]`).
+
+| Function | Description |
+|----------|-------------|
+| `render_fva_map(escher_json, fva_df, ...)` | Interactive Plotly figure — hover for flux details |
+| `render_fva_map_mpl(escher_json, fva_df, outfile, ...)` | Static image export via matplotlib (PNG, SVG, PDF) |
+
+Both support two visual encodings:
+- `encoding="outline"` (default) — solid core + hollow ring at max width
+- `encoding="halo"` — semi-transparent filled stroke under opaque core
+
+Other options: `scale="log"` for wide dynamic ranges, `clip_percentile` to cap outliers, `min_visible_gap` to ensure narrow FVA ranges remain visible.
+
+```python
+import json
+from cobra.flux_analysis import flux_variability_analysis
+
+with open("my_escher_map.json") as f:
+    escher_json = json.load(f)
+
+fva = flux_variability_analysis(model, fraction_of_optimum=0.9)
+
+# Interactive (Plotly)
+fig = fbautils.render_fva_map(escher_json, fva)
+fig.show()
+
+# Static export (matplotlib)
+fbautils.render_fva_map_mpl(escher_json, fva, "fva_map.png")
 ```
 
 ## Edit list format
