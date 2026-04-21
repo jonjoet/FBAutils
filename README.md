@@ -8,6 +8,8 @@ Copy the `fbautils/` folder next to your notebook and `import fbautils`.
 
 - Python 3.9+
 - [COBRApy](https://github.com/opencobra/cobrapy)
+- [Plotly](https://plotly.com/python/) — for `input_output_flows` plotting functions
+- [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/) — for `pareto_fva` plotting and regression
 
 ## Quick start
 
@@ -120,9 +122,11 @@ Browse and import reactions from the BiGG universal model.
 - `model=my_model` — automatically skips reactions already present in the target model.
 - `avoid_list=["RXN1", "RXN2"]` — unconditionally skips specific reaction IDs.
 
-### flux_analysis — Analyze solved models
+### input_output_flows — Analyze and visualize boundary and branch-point flows
 
-Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc.). Returns DataFrames suitable for further analysis or as input to the `plotting` module.
+Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc.). Analysis functions return DataFrames; each has a companion Plotly visualization function.
+
+**Analysis**
 
 | Function | Description |
 |----------|-------------|
@@ -142,11 +146,9 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 - `elements=["C"]` — filter elements (only with `by_element=True`).
 - `threshold=1e-8` — ignore fluxes below this magnitude.
 
-`ELEMENT_COLORS` is a dict mapping element symbols to RGBA color strings, shared with the plotting module.
+`ELEMENT_COLORS` is a dict mapping element symbols to RGBA color strings used by the plotting functions.
 
-### plotting — Plotly visualizations
-
-All functions take a DataFrame from `flux_analysis` and return a `plotly.graph_objects.Figure`. Requires [Plotly](https://plotly.com/python/).
+**Plotting** (requires [Plotly](https://plotly.com/python/))
 
 | Function | Input | Description |
 |----------|-------|-------------|
@@ -156,6 +158,52 @@ All functions take a DataFrame from `flux_analysis` and return a `plotly.graph_o
 | `plot_branch_sankey(df, ...)` | `branch_point_flows` | Sankey: producing → metabolite → consuming reactions |
 
 All branch point plots auto-detect element vs compound mode from the DataFrame columns.
+
+### pareto_fva — Pareto frontier FVA target identification
+
+Two complementary sweeps explore the growth–product Pareto frontier, running FVA at each point to identify overexpression and knockout targets. Structurally equivalent to FVSEOF (Park et al. 2012, BMC Syst Biol 6:106) with an additional novel mirror sweep. Requires [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/).
+
+**Sweeps**
+
+| Function | Description |
+|----------|-------------|
+| `pareto_fva_sweep(model, biomass_rxn, product_rxn, ...)` | Enforce increasing product lower bounds, maximise biomass, run FVA — best for overexpression targets |
+| `pareto_fva_sweep_mirror(model, biomass_rxn, product_rxn, ...)` | Enforce decreasing growth lower bounds, maximise product, run FVA — best for knockout/attenuation targets |
+
+Both return a long-format DataFrame with one row per (reaction, frontier point), including `frontier_position`, `min_flux`, `max_flux`, `midpoint`, `range`, `abs_max`, and `activity`.
+
+**Ranking**
+
+| Function | Description |
+|----------|-------------|
+| `rank_knockout_candidates(sweep_df, ...)` | Reactions active early in the frontier that collapse at high product demand |
+| `rank_overexpression_candidates(sweep_df, ...)` | Reactions whose flux rises with product demand and is tightly constrained at high product |
+| `compare_rankings(ranking_a, ranking_b, ...)` | Cross-reference top-N from two ranking tables (e.g. original vs mirror sweep) |
+| `drop_objective_reactions(ranking_df, *rxn_ids)` | Remove biomass/product reactions that trivially dominate rankings |
+
+**`rank_overexpression_candidates` methods**:
+- `method="q_slope"` (default) — FVSEOF-style linear regression of `abs_max` on frontier position.
+- `method="correlation"` — signed Pearson correlation of midpoint with frontier position.
+
+**Plotting**
+
+| Function | Description |
+|----------|-------------|
+| `plot_reaction_envelope(sweep_df, reaction_ids, ...)` | Shaded FVA envelope (min/max band + midpoint line) along the frontier |
+| `plot_abs_max_trajectory(sweep_df, reaction_ids, ...)` | Peak achievable flux magnitude at each frontier position — recommended for mirror sweep |
+
+```python
+sweep   = fbautils.pareto_fva_sweep(model, "BIOMASS", "EX_succ_e", n_points=12)
+sweep_m = fbautils.pareto_fva_sweep_mirror(model, "BIOMASS", "EX_succ_e",
+                                            n_points=12, min_growth_frac=0.05)
+
+ko   = fbautils.rank_knockout_candidates(sweep_m)
+oe   = fbautils.rank_overexpression_candidates(sweep)
+ko   = fbautils.drop_objective_reactions(ko, "BIOMASS", "EX_succ_e")
+
+fbautils.plot_reaction_envelope(sweep, ko.index[:3].tolist())
+fbautils.plot_abs_max_trajectory(sweep_m, ko.index[:3].tolist())
+```
 
 ## Edit list format
 
