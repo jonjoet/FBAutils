@@ -77,7 +77,7 @@ def _sample_segment(nodes, seg, n=30):
 # ════════════════════════════════════════════════════════════════════════════
 
 def _build_width_mapper(fva_df, min_width, max_width, clip_percentile,
-                        min_visible_gap, scale, eps):
+                        min_visible_gap, scale, eps, flux_max=None):
     """Return ``(raw_width, widths_for_pair)`` callables.
 
     Parameters
@@ -88,20 +88,29 @@ def _build_width_mapper(fva_df, min_width, max_width, clip_percentile,
         Rendered line-width range.
     clip_percentile : float
         Percentile cap to prevent outliers from dominating the scale.
+        Ignored when *flux_max* is set.
     min_visible_gap : float
         Minimum pixel difference between outer and inner when they differ.
     scale : {"linear", "log"}
         Width-mapping curve.
     eps : float
         Near-zero threshold.
+    flux_max : float or None
+        Fixed reference flux for width scaling.  When set, a flux of
+        *flux_max* maps to *max_width* and the scale is identical across
+        plots — use the same value on every map you want to compare.
+        Overrides *clip_percentile*.
     """
-    all_vals = np.abs(fva_df[["minimum", "maximum"]].values.flatten())
-    all_vals = all_vals[np.isfinite(all_vals) & (all_vals > eps)]
-    if len(all_vals) == 0:
-        scale_max = 1.0
+    if flux_max is not None:
+        scale_max = max(float(flux_max), eps)
     else:
-        scale_max = float(np.percentile(all_vals, clip_percentile))
-    scale_max = max(scale_max, eps)
+        all_vals = np.abs(fva_df[["minimum", "maximum"]].values.flatten())
+        all_vals = all_vals[np.isfinite(all_vals) & (all_vals > eps)]
+        if len(all_vals) == 0:
+            scale_max = 1.0
+        else:
+            scale_max = float(np.percentile(all_vals, clip_percentile))
+        scale_max = max(scale_max, eps)
 
     def raw_width(val):
         a = min(abs(val), scale_max)
@@ -129,6 +138,7 @@ def _build_width_mapper(fva_df, min_width, max_width, clip_percentile,
 
 def render_fva_map(escher_json, fva_df,
                    min_width=1.0, max_width=14.0,
+                   flux_max=None,
                    clip_percentile=95,
                    min_visible_gap=1.0,
                    scale="linear",
@@ -151,9 +161,14 @@ def render_fva_map(escher_json, fva_df,
         Index = reaction id, columns ``minimum`` and ``maximum``.
     min_width, max_width : float
         Rendered line-width range in pixels.
+    flux_max : float or None
+        Fixed reference flux for width scaling.  A flux of *flux_max*
+        maps to *max_width*.  Pass the same value to every map you want
+        to compare visually.  When ``None`` (default), the scale is
+        derived from the data via *clip_percentile*.
     clip_percentile : float
         Percentile cap on |flux| to prevent outliers dominating the scale.
-        Use 100 to disable.
+        Use 100 to disable.  Ignored when *flux_max* is set.
     min_visible_gap : float
         Minimum width difference between outer and inner when they differ.
         Set to 0 to let widths come purely from the data.
@@ -186,7 +201,7 @@ def render_fva_map(escher_json, fva_df,
 
     _, widths_for_pair = _build_width_mapper(
         fva_df, min_width, max_width, clip_percentile,
-        min_visible_gap, scale, eps,
+        min_visible_gap, scale, eps, flux_max=flux_max,
     )
 
     fig = go.Figure()
@@ -339,6 +354,7 @@ def render_fva_map(escher_json, fva_df,
 
 def render_fva_map_mpl(escher_json, fva_df, outfile,
                        min_width=0.5, max_width=9.0,
+                       flux_max=None,
                        clip_percentile=95,
                        min_visible_gap=0.6,
                        scale="linear",
@@ -361,8 +377,11 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
         Destination file path (e.g. ``"fva_map.png"``).
     min_width, max_width : float
         Rendered line-width range in points.
+    flux_max : float or None
+        Fixed reference flux for width scaling.  See ``render_fva_map``.
     clip_percentile : float
         Percentile cap on |flux| to prevent outliers dominating the scale.
+        Ignored when *flux_max* is set.
     min_visible_gap : float
         Minimum width difference between outer and inner when they differ.
     scale : {"linear", "log"}
@@ -386,7 +405,7 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
 
     _, widths_for_pair = _build_width_mapper(
         fva_df, min_width, max_width, clip_percentile,
-        min_visible_gap, scale, eps,
+        min_visible_gap, scale, eps, flux_max=flux_max,
     )
 
     fig, ax = plt.subplots(figsize=figsize, facecolor=bg_color)

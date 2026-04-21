@@ -220,7 +220,7 @@ Both support two visual encodings:
 - `encoding="outline"` (default) — solid core + hollow ring at max width
 - `encoding="halo"` — semi-transparent filled stroke under opaque core
 
-Other options: `scale="log"` for wide dynamic ranges, `clip_percentile` to cap outliers, `min_visible_gap` to ensure narrow FVA ranges remain visible.
+Other options: `flux_max` to fix the width scale across maps for visual comparison, `scale="log"` for wide dynamic ranges, `clip_percentile` to cap outliers, `min_visible_gap` to ensure narrow FVA ranges remain visible.
 
 ```python
 import json
