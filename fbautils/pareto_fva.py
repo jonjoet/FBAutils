@@ -69,6 +69,7 @@ def pareto_fva_sweep(
     fraction_of_optimum: float = 0.9,
     reaction_list: Optional[Sequence[str]] = None,
     loopless: Optional[bool] = None,
+    processes: Optional[int] = None,
 ) -> pd.DataFrame:
     """Walk the growth–product Pareto frontier, running FVA at each point.
 
@@ -92,6 +93,9 @@ def pareto_fva_sweep(
         Restrict FVA to these reactions (much faster on large GEMs).
     loopless : bool, optional
         Passed through to ``flux_variability_analysis``.
+    processes : int, optional
+        Number of parallel processes for FVA.  Passed through to
+        ``flux_variability_analysis``.
 
     Returns
     -------
@@ -132,6 +136,7 @@ def pareto_fva_sweep(
                 reaction_list=reaction_list,
                 fraction_of_optimum=fraction_of_optimum,
                 loopless=loopless,
+                processes=processes,
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
@@ -168,6 +173,7 @@ def pareto_fva_sweep_mirror(
     reaction_list: Optional[Sequence[str]] = None,
     loopless: Optional[bool] = None,
     min_growth_frac: float = 0.0,
+    processes: Optional[int] = None,
 ) -> pd.DataFrame:
     """Mirror sweep: constrain growth, maximise product, run FVA.
 
@@ -193,6 +199,9 @@ def pareto_fva_sweep_mirror(
     min_growth_frac : float
         Lowest growth fraction to include (default 0.0).  Set to e.g.
         0.05 to avoid the degenerate polytope at zero growth.
+    processes : int, optional
+        Number of parallel processes for FVA.  Passed through to
+        ``flux_variability_analysis``.
 
     Returns
     -------
@@ -230,6 +239,7 @@ def pareto_fva_sweep_mirror(
                 reaction_list=reaction_list,
                 fraction_of_optimum=fraction_of_optimum,
                 loopless=loopless,
+                processes=processes,
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
