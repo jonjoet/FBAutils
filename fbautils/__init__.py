@@ -54,19 +54,27 @@ from .bigg_utils import (
     pathway_to_edits,
 )
 
-# -- flux_analysis: analyze solved models --
-from .flux_analysis import (
+# -- input_output_flows: analysis and Plotly visualizations --
+from .input_output_flows import (
     ELEMENT_COLORS,
     reaction_fluxes,
     boundary_flows,
     branch_point_flows,
     element_balance_check,
-)
-
-# -- plotting: Plotly visualizations (requires plotly) --
-from .plotting import (
     plot_boundary_sankey,
     plot_branch_waterfall,
     plot_branch_diverging,
     plot_branch_sankey,
+)
+
+# -- pareto_fva: Pareto frontier FVA target identification --
+from .pareto_fva import (
+    pareto_fva_sweep,
+    pareto_fva_sweep_mirror,
+    rank_knockout_candidates,
+    rank_overexpression_candidates,
+    compare_rankings,
+    plot_reaction_envelope,
+    plot_abs_max_trajectory,
+    drop_objective_reactions,
 )
