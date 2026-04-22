@@ -153,11 +153,11 @@ def overlap_accumulation(
     labels: tuple[str, str] = ("List A", "List B"),
     title: str | None = None,
 ) -> tuple[pd.DataFrame, plt.Axes | None]:
-    """Overlap accumulation curve with hypergeometric null and bootstrap CI.
+    """Overlap accumulation curve with hypergeometric null and permutation null band.
 
     Walk down both ranked lists in lockstep.  At each depth *k*, compute
     the fraction of the top-*k* items that appear in both lists, compared
-    to the hypergeometric expectation and a bootstrap confidence band
+    to the hypergeometric expectation and a permutation null band
     obtained by shuffling one list.
 
     Parameters
@@ -169,9 +169,9 @@ def overlap_accumulation(
         If provided, universe size N = number of model reactions.
         Otherwise N = size of the union of both indices.
     n_bootstrap : int
-        Number of bootstrap permutations for the confidence band.
+        Number of permutations for the null band.
     ci : float
-        Confidence level for the bootstrap band (default 0.95).
+        Coverage of the null band (default 0.95).
     seed : int, optional
         Random seed for reproducibility.
     ax : matplotlib Axes, optional
@@ -185,7 +185,7 @@ def overlap_accumulation(
     -------
     curve_df : pd.DataFrame
         Columns: ``k``, ``overlap_count``, ``overlap_fraction``,
-        ``expected_fraction``, ``pvalue``, ``ci_lower``, ``ci_upper``.
+        ``expected_fraction``, ``pvalue``, ``null_lower``, ``null_upper``.
     ax : matplotlib Axes or None
     """
     ids_a, ids_b, N = _shared_universe(ranking_a, ranking_b, model)
@@ -243,8 +243,8 @@ def overlap_accumulation(
             boot_fracs[b, k] = cnt / (k + 1)
 
     alpha = (1 - ci) / 2
-    ci_lo = np.percentile(boot_fracs, alpha * 100, axis=0)
-    ci_hi = np.percentile(boot_fracs, (1 - alpha) * 100, axis=0)
+    null_lo = np.percentile(boot_fracs, alpha * 100, axis=0)
+    null_hi = np.percentile(boot_fracs, (1 - alpha) * 100, axis=0)
 
     curve_df = pd.DataFrame({
         "k": ks,
@@ -252,8 +252,8 @@ def overlap_accumulation(
         "overlap_fraction": overlap_frac,
         "expected_fraction": expected_frac,
         "pvalue": pvalues,
-        "ci_lower": ci_lo,
-        "ci_upper": ci_hi,
+        "null_lower": null_lo,
+        "null_upper": null_hi,
     })
 
     # --- plot ---
@@ -265,8 +265,8 @@ def overlap_accumulation(
                 zorder=3)
         ax.plot(ks, expected_frac, "--", color="grey",
                 label="Expected (random)", zorder=2)
-        ax.fill_between(ks, ci_lo, ci_hi, alpha=0.2, color="grey",
-                        label=f"Bootstrap {int(ci * 100)}% CI", zorder=1)
+        ax.fill_between(ks, null_lo, null_hi, alpha=0.2, color="grey",
+                        label=f"Permutation null ({int(ci * 100)}%)", zorder=1)
         ax.set_xlabel("Top-k threshold")
         ax.set_ylabel("Overlap fraction (overlap / k)")
         ax.set_title(title or f"Rank overlap: {labels[0]} vs {labels[1]}")
@@ -411,9 +411,9 @@ def plot_overlap_accumulation(
     curve_df : pd.DataFrame
         Output of :func:`overlap_accumulation` — must contain columns
         ``k``, ``overlap_fraction``, ``expected_fraction``, ``pvalue``,
-        ``overlap_count``, ``ci_lower``, ``ci_upper``.
+        ``overlap_count``, ``null_lower``, ``null_upper``.
     ci : float
-        Confidence level (used only for the legend label).
+        Coverage of the null band (used only for the legend label).
     labels : tuple of str
     title : str, optional
 
@@ -427,20 +427,20 @@ def plot_overlap_accumulation(
     ks = curve_df["k"]
     fig = go.Figure()
 
-    # Bootstrap CI band (lower bound, then upper with fill)
-    ci_group = "bootstrap_ci"
+    # Permutation null band (lower bound, then upper with fill)
+    null_group = "permutation_null"
     fig.add_trace(go.Scatter(
-        x=ks, y=curve_df["ci_lower"],
+        x=ks, y=curve_df["null_lower"],
         mode="lines", line=dict(width=0),
-        legendgroup=ci_group,
+        legendgroup=null_group,
         showlegend=False, hoverinfo="skip",
     ))
     fig.add_trace(go.Scatter(
-        x=ks, y=curve_df["ci_upper"],
+        x=ks, y=curve_df["null_upper"],
         mode="lines", line=dict(width=0),
         fill="tonexty", fillcolor="rgba(128,128,128,0.2)",
-        name=f"Bootstrap {int(ci * 100)}% CI",
-        legendgroup=ci_group,
+        name=f"Permutation null ({int(ci * 100)}%)",
+        legendgroup=null_group,
         hoverinfo="skip",
     ))
 
