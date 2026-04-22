@@ -81,6 +81,12 @@ from .pareto_fva import (
     drop_objective_reactions,
 )
 
+# -- rank_overlap: statistical overlap between ranked lists --
+from .rank_overlap import (
+    overlap_accumulation,
+    rrho_heatmap,
+)
+
 # -- fva_map: two-thickness FVA pathway visualization --
 from .fva_map import (
     render_fva_map,

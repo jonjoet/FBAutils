@@ -225,6 +225,36 @@ fbautils.plot_reaction_envelope(sweep, ko.index[:3].tolist())
 fbautils.plot_abs_max_trajectory(sweep_m, ko.index[:3].tolist())
 ```
 
+### rank_overlap — Statistical overlap between ranked lists
+
+Compare two ranked DataFrames (e.g. knockout candidates from original vs mirror sweep) to test whether their top ranks overlap more than expected by chance. Uses hypergeometric statistics and bootstrap confidence bands. Based on the RRHO approach (Plaisier et al. 2010, NAR 38(17):e169).
+
+| Function | Description |
+|----------|-------------|
+| `overlap_accumulation(ranking_a, ranking_b, ...)` | 1D accumulation curve: overlap fraction vs top-k, with hypergeometric null and bootstrap CI |
+| `rrho_heatmap(ranking_a, ranking_b, ...)` | 2D RRHO heatmap: -log10(p-value) for overlap at every (i, j) threshold pair |
+
+Both accept `model=` to set the hypergeometric universe size (defaults to union of both indices if omitted), and follow the standard plotting convention (return `plt.Axes`, accept `ax=`).
+
+```python
+ko   = fbautils.rank_knockout_candidates(sweep)
+ko_m = fbautils.rank_knockout_candidates(sweep_m)
+ko   = fbautils.drop_objective_reactions(ko, "BIOMASS", "EX_succ_e")
+ko_m = fbautils.drop_objective_reactions(ko_m, "BIOMASS", "EX_succ_e")
+
+# 1D accumulation curve
+curve_df, ax = fbautils.overlap_accumulation(ko, ko_m,
+                   labels=("original", "mirror"))
+
+# 2D RRHO heatmap (use step=5 or step=10 for large lists)
+grid_df, ax = fbautils.rrho_heatmap(ko, ko_m, step=5,
+                  labels=("original", "mirror"))
+
+# Save/load rankings to avoid re-running slow sweeps
+ko.to_csv("ko_original.csv")
+ko_loaded = pd.read_csv("ko_original.csv", index_col=0)
+```
+
 ### fva_map — Two-thickness FVA pathway visualization
 
 Render FVA results on an Escher-style pathway map with a two-thickness encoding: each reaction gets an outer trace scaled to |max flux| (the flexibility envelope) and an inner trace scaled to |min flux| (the guaranteed flux). Colors encode direction (forward vs reverse). Tight FVA looks like a single line; loose FVA shows a visible halo or outline around a thinner core.
