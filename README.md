@@ -185,6 +185,19 @@ Both return a long-format DataFrame with one row per (reaction, frontier point),
 - `method="q_slope"` (default) — FVSEOF-style linear regression of `abs_max` on frontier position.
 - `method="correlation"` — signed Pearson correlation of midpoint with frontier position.
 
+**MUST sets (OptForce-style)**
+
+| Function | Description |
+|----------|-------------|
+| `extract_must_sets(sweep_df, ...)` | Classify reactions as MUSTU / MUSTL / MUSTX / OVERLAP by comparing FVA ranges at two frontier positions |
+| `must_sets_along_frontier(sweep_df, ...)` | Run MUST classification at every frontier point against a wild-type reference — continuous trajectory of set membership |
+
+Approximates OptForce MUST set analysis (Ranganathan et al. 2010, PLoS Comput Biol 6(4):e1000744) using two points on an existing Pareto sweep:
+- **MUSTU**: overproducing min > wild-type max (flux must increase — overexpression targets)
+- **MUSTL**: overproducing max < wild-type min (flux must decrease — attenuation targets)
+- **MUSTX**: overproducing abs_max ≈ 0 but wild-type abs_max > 0 (flux must go to zero — knockout targets)
+- **OVERLAP**: ranges overlap, no first-order constraint
+
 **Plotting**
 
 | Function | Description |
@@ -200,6 +213,13 @@ sweep_m = fbautils.pareto_fva_sweep_mirror(model, "BIOMASS", "EX_succ_e",
 ko   = fbautils.rank_knockout_candidates(sweep_m)
 oe   = fbautils.rank_overexpression_candidates(sweep)
 ko   = fbautils.drop_objective_reactions(ko, "BIOMASS", "EX_succ_e")
+
+# MUST set classification
+must = fbautils.extract_must_sets(sweep)
+must[must["must_set"] != "OVERLAP"]  # non-trivial targets
+
+# Continuous MUST trajectory along the frontier
+traj = fbautils.must_sets_along_frontier(sweep)
 
 fbautils.plot_reaction_envelope(sweep, ko.index[:3].tolist())
 fbautils.plot_abs_max_trajectory(sweep_m, ko.index[:3].tolist())

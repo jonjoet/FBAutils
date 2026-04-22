@@ -74,6 +74,8 @@ from .pareto_fva import (
     rank_knockout_candidates,
     rank_overexpression_candidates,
     compare_rankings,
+    extract_must_sets,
+    must_sets_along_frontier,
     plot_reaction_envelope,
     plot_abs_max_trajectory,
     drop_objective_reactions,

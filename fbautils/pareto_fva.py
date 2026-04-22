@@ -663,6 +663,236 @@ def plot_abs_max_trajectory(
 
 
 # ════════════════════════════════════════════════════════════════════════════
+# MUST sets (OptForce-style classification)
+# ════════════════════════════════════════════════════════════════════════════
+
+def _resolve_position_col(df: pd.DataFrame, position_col: str | None) -> str:
+    """Return the frontier-position column to use."""
+    if position_col is not None:
+        return position_col
+    if "frontier_position" in df.columns:
+        return "frontier_position"
+    return "product_fraction"
+
+
+def _classify_must_set(
+    wt_min: float,
+    wt_max: float,
+    wt_abs_max: float,
+    op_min: float,
+    op_max: float,
+    op_abs_max: float,
+    pin_tol: float,
+) -> tuple[str, float]:
+    """Classify a single reaction into a MUST set and compute the gap.
+
+    Returns ``(must_set, gap)`` where *gap* is the signed distance
+    between the two FVA intervals (positive when the overproducing
+    range lies above the wild-type range, negative when below, zero
+    when the ranges overlap).
+    """
+    # Signed interval distance (works for all categories)
+    if op_min > wt_max:
+        gap = op_min - wt_max
+    elif op_max < wt_min:
+        gap = op_max - wt_min
+    else:
+        gap = 0.0
+
+    # Classification (MUSTX checked first — overrides MUSTU/MUSTL)
+    if op_abs_max < pin_tol and wt_abs_max > pin_tol:
+        return "MUSTX", gap
+    if op_min > wt_max:
+        return "MUSTU", gap
+    if op_max < wt_min:
+        return "MUSTL", gap
+    return "OVERLAP", gap
+
+
+def extract_must_sets(
+    sweep_df: pd.DataFrame,
+    wt_threshold: float = 0.0,
+    overprod_threshold: float = 1.0,
+    pin_tol: float = 1e-4,
+    position_col: str | None = None,
+) -> pd.DataFrame:
+    """Classify reactions into OptForce-style MUST sets.
+
+    Compares FVA ranges at two points on the Pareto frontier — a
+    "wild-type" reference and an "overproducing" regime — and labels
+    each reaction as MUSTU (must increase), MUSTL (must decrease),
+    MUSTX (must go to zero), or OVERLAP (ranges overlap).
+
+    This approximates the MUST set analysis from OptForce (Ranganathan
+    et al. 2010, PLoS Comput Biol 6(4):e1000744) using two points on
+    an existing Pareto sweep rather than requiring separate FVA runs.
+
+    Parameters
+    ----------
+    sweep_df : pd.DataFrame
+        Output of :func:`pareto_fva_sweep` or
+        :func:`pareto_fva_sweep_mirror`.
+    wt_threshold : float
+        Frontier position for the wild-type reference (default 0.0,
+        i.e. pure growth).
+    overprod_threshold : float
+        Frontier position for the overproducing regime (default 1.0,
+        i.e. pure product).
+    pin_tol : float
+        Threshold below which ``abs_max`` is considered zero for MUSTX
+        classification.
+    position_col : str, optional
+        Column to use as frontier position.  Defaults to
+        ``frontier_position`` if present, otherwise ``product_fraction``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Indexed by reaction with columns ``wt_min``, ``wt_max``,
+        ``overprod_min``, ``overprod_max``, ``must_set`` (categorical:
+        MUSTU, MUSTL, MUSTX, OVERLAP), and ``gap`` (signed distance
+        between ranges — positive for MUSTU, negative for MUSTL).
+    """
+    if sweep_df.empty:
+        warnings.warn("Sweep DataFrame is empty; returning empty MUST sets.")
+        return pd.DataFrame(
+            columns=["wt_min", "wt_max", "overprod_min", "overprod_max",
+                     "must_set", "gap"],
+        )
+
+    pos_col = _resolve_position_col(sweep_df, position_col)
+    positions = sweep_df[pos_col].unique()
+
+    wt_pos = positions[np.argmin(np.abs(positions - wt_threshold))]
+    op_pos = positions[np.argmin(np.abs(positions - overprod_threshold))]
+
+    if abs(wt_pos - wt_threshold) > 0.15:
+        warnings.warn(
+            f"Nearest sweep point to wt_threshold={wt_threshold} is at "
+            f"{pos_col}={wt_pos:.3f} (distance {abs(wt_pos - wt_threshold):.3f}). "
+            f"Consider increasing n_points in the sweep."
+        )
+    if abs(op_pos - overprod_threshold) > 0.15:
+        warnings.warn(
+            f"Nearest sweep point to overprod_threshold={overprod_threshold} is at "
+            f"{pos_col}={op_pos:.3f} (distance {abs(op_pos - overprod_threshold):.3f}). "
+            f"Consider increasing n_points in the sweep."
+        )
+
+    wt_data = sweep_df[sweep_df[pos_col] == wt_pos].set_index("reaction")
+    op_data = sweep_df[sweep_df[pos_col] == op_pos].set_index("reaction")
+
+    all_rxns = wt_data.index.union(op_data.index)
+    records = []
+    for rxn in all_rxns:
+        if rxn in wt_data.index:
+            wt_row = wt_data.loc[rxn]
+            w_min, w_max, w_am = wt_row["min_flux"], wt_row["max_flux"], wt_row["abs_max"]
+        else:
+            w_min, w_max, w_am = 0.0, 0.0, 0.0
+
+        if rxn in op_data.index:
+            op_row = op_data.loc[rxn]
+            o_min, o_max, o_am = op_row["min_flux"], op_row["max_flux"], op_row["abs_max"]
+        else:
+            o_min, o_max, o_am = 0.0, 0.0, 0.0
+
+        must_set, gap = _classify_must_set(w_min, w_max, w_am, o_min, o_max, o_am, pin_tol)
+        records.append({
+            "reaction": rxn,
+            "wt_min": w_min,
+            "wt_max": w_max,
+            "overprod_min": o_min,
+            "overprod_max": o_max,
+            "must_set": must_set,
+            "gap": gap,
+        })
+
+    return pd.DataFrame(records).set_index("reaction")
+
+
+def must_sets_along_frontier(
+    sweep_df: pd.DataFrame,
+    wt_threshold: float = 0.0,
+    pin_tol: float = 1e-4,
+    position_col: str | None = None,
+) -> pd.DataFrame:
+    """Classify reactions into MUST sets at every point along the frontier.
+
+    Runs the same classification as :func:`extract_must_sets` at each
+    unique frontier position in the sweep, always comparing against the
+    wild-type reference point.  The result is a long-format DataFrame
+    showing where along the frontier each reaction transitions between
+    MUST categories — a continuous trajectory rather than the binary
+    comparison of the original OptForce method.
+
+    Parameters
+    ----------
+    sweep_df : pd.DataFrame
+        Output of :func:`pareto_fva_sweep` or
+        :func:`pareto_fva_sweep_mirror`.
+    wt_threshold : float
+        Frontier position for the wild-type reference (default 0.0).
+    pin_tol : float
+        Threshold below which ``abs_max`` is considered zero for MUSTX.
+    position_col : str, optional
+        Column to use as frontier position.  Defaults to
+        ``frontier_position`` if present, otherwise ``product_fraction``.
+
+    Returns
+    -------
+    pd.DataFrame
+        Long-format with columns ``reaction``, ``frontier_position``,
+        ``wt_min``, ``wt_max``, ``test_min``, ``test_max``,
+        ``must_set``, ``gap``.
+    """
+    if sweep_df.empty:
+        warnings.warn("Sweep DataFrame is empty; returning empty trajectory.")
+        return pd.DataFrame(
+            columns=["reaction", "frontier_position", "wt_min", "wt_max",
+                     "test_min", "test_max", "must_set", "gap"],
+        )
+
+    pos_col = _resolve_position_col(sweep_df, position_col)
+    positions = sorted(sweep_df[pos_col].unique())
+
+    wt_pos = positions[np.argmin(np.abs(np.array(positions) - wt_threshold))]
+    wt_data = sweep_df[sweep_df[pos_col] == wt_pos].set_index("reaction")
+
+    records: list[dict] = []
+    for fp in positions:
+        test_data = sweep_df[sweep_df[pos_col] == fp].set_index("reaction")
+        all_rxns = wt_data.index.union(test_data.index)
+
+        for rxn in all_rxns:
+            if rxn in wt_data.index:
+                wt_row = wt_data.loc[rxn]
+                w_min, w_max, w_am = wt_row["min_flux"], wt_row["max_flux"], wt_row["abs_max"]
+            else:
+                w_min, w_max, w_am = 0.0, 0.0, 0.0
+
+            if rxn in test_data.index:
+                t_row = test_data.loc[rxn]
+                t_min, t_max, t_am = t_row["min_flux"], t_row["max_flux"], t_row["abs_max"]
+            else:
+                t_min, t_max, t_am = 0.0, 0.0, 0.0
+
+            must_set, gap = _classify_must_set(w_min, w_max, w_am, t_min, t_max, t_am, pin_tol)
+            records.append({
+                "reaction": rxn,
+                "frontier_position": fp,
+                "wt_min": w_min,
+                "wt_max": w_max,
+                "test_min": t_min,
+                "test_max": t_max,
+                "must_set": must_set,
+                "gap": gap,
+            })
+
+    return pd.DataFrame(records)
+
+
+# ════════════════════════════════════════════════════════════════════════════
 # Utilities
 # ════════════════════════════════════════════════════════════════════════════
 
@@ -699,6 +929,8 @@ __all__ = [
     "rank_knockout_candidates",
     "rank_overexpression_candidates",
     "compare_rankings",
+    "extract_must_sets",
+    "must_sets_along_frontier",
     "plot_reaction_envelope",
     "plot_abs_max_trajectory",
     "drop_objective_reactions",
