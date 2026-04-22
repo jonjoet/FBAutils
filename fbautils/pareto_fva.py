@@ -1018,6 +1018,7 @@ def plot_reaction_envelope_plotly(
         fig.add_trace(go.Scatter(
             x=sub[x_col], y=sub["max_flux"],
             mode="lines", line=dict(width=0),
+            legendgroup=rxn_id,
             showlegend=False, hoverinfo="skip",
         ))
         # Lower bound with fill to upper
@@ -1025,6 +1026,7 @@ def plot_reaction_envelope_plotly(
             x=sub[x_col], y=sub["min_flux"],
             mode="lines", line=dict(width=0),
             fill="tonexty", fillcolor=fill_color,
+            legendgroup=rxn_id,
             showlegend=False, hoverinfo="skip",
         ))
         # Midpoint line
@@ -1033,6 +1035,7 @@ def plot_reaction_envelope_plotly(
             mode="lines+markers",
             marker=dict(size=5), line=dict(color=color),
             name=rxn_id,
+            legendgroup=rxn_id,
             hovertext=hover, hoverinfo="text",
         ))
 

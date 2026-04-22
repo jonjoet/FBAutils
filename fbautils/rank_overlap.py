@@ -428,9 +428,11 @@ def plot_overlap_accumulation(
     fig = go.Figure()
 
     # Bootstrap CI band (lower bound, then upper with fill)
+    ci_group = "bootstrap_ci"
     fig.add_trace(go.Scatter(
         x=ks, y=curve_df["ci_lower"],
         mode="lines", line=dict(width=0),
+        legendgroup=ci_group,
         showlegend=False, hoverinfo="skip",
     ))
     fig.add_trace(go.Scatter(
@@ -438,6 +440,7 @@ def plot_overlap_accumulation(
         mode="lines", line=dict(width=0),
         fill="tonexty", fillcolor="rgba(128,128,128,0.2)",
         name=f"Bootstrap {int(ci * 100)}% CI",
+        legendgroup=ci_group,
         hoverinfo="skip",
     ))
 
