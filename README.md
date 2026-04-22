@@ -231,16 +231,21 @@ fbautils.plot_flux_trajectory(sweep, oe.index[:3].tolist(), metric="abs_min")
 
 ### rank_overlap — Statistical overlap between ranked lists
 
-Compare two ranked DataFrames (e.g. knockout candidates from original vs mirror sweep) to test whether their top ranks overlap more than expected by chance. Uses hypergeometric statistics and bootstrap confidence bands. Based on the RRHO approach (Plaisier et al. 2010, NAR 38(17):e169).
+Compare two ranked DataFrames (e.g. knockout candidates from original vs mirror sweep) to test whether their top ranks overlap more than expected by chance. Uses hypergeometric statistics and permutation null bands. Based on the RRHO approach (Plaisier et al. 2010, NAR 38(17):e169).
 
 | Function | Description |
 |----------|-------------|
-| `overlap_accumulation(ranking_a, ranking_b, ...)` | 1D accumulation curve: overlap fraction vs top-k, with hypergeometric null and bootstrap CI (matplotlib) |
+| `overlap_accumulation(ranking_a, ranking_b, ...)` | 1D accumulation curve: overlap fraction vs top-k, with hypergeometric null and permutation null band (matplotlib) |
 | `rrho_heatmap(ranking_a, ranking_b, ...)` | 2D RRHO heatmap: -log10(p-value) for overlap at every (i, j) threshold pair (matplotlib) |
 | `plot_overlap_accumulation(curve_df, ...)` | Interactive Plotly version of the accumulation curve (takes DataFrame from `overlap_accumulation`) |
 | `plot_rrho_heatmap(grid_df, ...)` | Interactive Plotly version of the RRHO heatmap (takes DataFrame from `rrho_heatmap`) |
 
-Both accept `model=` to set the hypergeometric universe size (defaults to union of both indices if omitted), and follow the standard plotting convention (return `plt.Axes`, accept `ax=`).
+Lists may have different lengths — the analysis walks to the length of the longer list. Two modes via `model=`:
+
+- **Union mode** (default, no model): `N = |A ∪ B|`. Permutation null shuffles the longer list.
+- **Shared universe mode** (`model=` provided): `N = len(model.reactions)`. Permutation null resamples from the full universe, testing both selection and ranking overlap.
+
+Both follow the standard plotting convention (return `plt.Axes`, accept `ax=`).
 
 ```python
 ko   = fbautils.rank_knockout_candidates(sweep)

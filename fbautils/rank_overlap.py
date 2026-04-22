@@ -3,13 +3,13 @@ rank_overlap — Statistical overlap analysis for ranked reaction lists.
 
 Compare two ranked DataFrames (e.g. knockout candidates from original vs
 mirror sweep) to test whether their top ranks overlap more than expected
-by chance.  Uses hypergeometric statistics and bootstrap confidence bands.
+by chance.  Uses hypergeometric statistics and permutation null bands.
 
 Two complementary views:
 
-1. **1D accumulation curve** — walk down both lists in lockstep, tracking
-   observed overlap fraction vs hypergeometric expectation, with bootstrap
-   confidence bands.
+1. **1D accumulation curve** — walk down both lists to the length of the
+   longer list, tracking observed overlap fraction vs hypergeometric
+   expectation, with a permutation null band.
 
 2. **2D RRHO heatmap** — for every (i, j) threshold pair, compute
    -log10(hypergeometric p-value) for overlap between top-i of list A
@@ -69,51 +69,59 @@ __all__ = [
 # ════════════════════════════════════════════════════════════════════════════
 
 
-def _shared_universe(
+def _prepare_lists(
     ranking_a: pd.DataFrame,
     ranking_b: pd.DataFrame,
     model=None,
-) -> tuple[np.ndarray, np.ndarray, int]:
-    """Restrict both rankings to shared items and determine universe size.
+) -> tuple[np.ndarray, np.ndarray, int, np.ndarray | None]:
+    """Extract ID arrays and universe size.
 
     Parameters
     ----------
     ranking_a, ranking_b : pd.DataFrame
         Ranked DataFrames indexed by reaction/gene ID.
     model : cobra.Model, optional
-        If provided, ``N = len(model.reactions)``.  Otherwise
-        ``N = len(union of both indices)``.
+        If provided, ``N = len(model.reactions)`` and universe IDs are
+        returned for resampling.  Otherwise ``N = len(union of both
+        indices)``.
 
     Returns
     -------
-    ids_a : np.ndarray of str
-        IDs from *ranking_a* in rank order, restricted to shared items.
-    ids_b : np.ndarray of str
-        IDs from *ranking_b* in rank order, restricted to shared items.
+    ids_a, ids_b : np.ndarray of str
+        IDs in rank order (full lists, not restricted to shared items).
     N : int
         Universe size for the hypergeometric test.
+    universe_ids : np.ndarray of str or None
+        All item IDs in the universe (only when *model* is provided).
     """
-    shared = set(ranking_a.index) & set(ranking_b.index)
-    if not shared:
-        raise ValueError("Rankings share no common items.")
-
-    ids_a = ranking_a.index[ranking_a.index.isin(shared)].values
-    ids_b = ranking_b.index[ranking_b.index.isin(shared)].values
+    ids_a = ranking_a.index.values
+    ids_b = ranking_b.index.values
 
     if model is not None:
         N = len(model.reactions)
-        if N < len(shared):
-            import warnings
-            warnings.warn(
-                f"Model has {N} reactions but rankings share {len(shared)} "
-                f"items — some ranked items are not in the model. "
-                f"Using N = {len(shared)}."
-            )
-            N = len(shared)
+        universe_ids = np.array([r.id for r in model.reactions])
     else:
-        N = len(set(ranking_a.index) | set(ranking_b.index))
+        N = len(set(ids_a) | set(ids_b))
+        universe_ids = None
 
-    return ids_a, ids_b, N
+    return ids_a, ids_b, N, universe_ids
+
+
+def _overlap_counts(
+    ids_a: np.ndarray, ids_b: np.ndarray, n_max: int,
+) -> np.ndarray:
+    """Cumulative overlap counts walking both lists to depth *n_max*."""
+    counts = np.empty(n_max, dtype=int)
+    set_a: set[str] = set()
+    set_b: set[str] = set()
+    len_a, len_b = len(ids_a), len(ids_b)
+    for k in range(n_max):
+        if k < len_a:
+            set_a.add(ids_a[k])
+        if k < len_b:
+            set_b.add(ids_b[k])
+        counts[k] = len(set_a & set_b)
+    return counts
 
 
 def _hypergeom_pvalue(k: int, n_a: int, n_b: int, N: int) -> float:
@@ -155,18 +163,26 @@ def overlap_accumulation(
 ) -> tuple[pd.DataFrame, plt.Axes | None]:
     """Overlap accumulation curve with hypergeometric null and permutation null band.
 
-    Walk down both ranked lists in lockstep.  At each depth *k*, compute
-    the fraction of the top-*k* items that appear in both lists, compared
-    to the hypergeometric expectation and a permutation null band
-    obtained by shuffling one list.
+    Walk down both ranked lists to the length of the longer list.  At each
+    depth *k*, compute the overlap fraction between the top-*k* (or all)
+    items of each list, compared to the hypergeometric expectation and a
+    permutation null band.
+
+    **Union mode** (no model): ``N = |A ∪ B|``.  The longer list is shuffled
+    for the permutation null.
+
+    **Shared universe mode** (model provided): ``N = len(model.reactions)``.
+    The permutation null resamples ``len(longer_list)`` items from the full
+    universe, testing both selection and ranking overlap.
 
     Parameters
     ----------
     ranking_a, ranking_b : pd.DataFrame
         Ranked DataFrames (sorted descending by score), indexed by
-        reaction or gene ID.
+        reaction or gene ID.  May have different lengths.
     model : cobra.Model, optional
-        If provided, universe size N = number of model reactions.
+        If provided, universe size N = number of model reactions and
+        the permutation null resamples from the full universe.
         Otherwise N = size of the union of both indices.
     n_bootstrap : int
         Number of permutations for the null band.
@@ -188,59 +204,44 @@ def overlap_accumulation(
         ``expected_fraction``, ``pvalue``, ``null_lower``, ``null_upper``.
     ax : matplotlib Axes or None
     """
-    ids_a, ids_b, N = _shared_universe(ranking_a, ranking_b, model)
-    n = len(ids_a)
+    ids_a, ids_b, N, universe_ids = _prepare_lists(ranking_a, ranking_b, model)
+    len_a, len_b = len(ids_a), len(ids_b)
+    n_max = max(len_a, len_b)
 
-    # --- observed overlap, computed incrementally ---
-    obs_counts = np.empty(n, dtype=int)
-    set_a: set[str] = set()
-    set_b: set[str] = set()
-    count = 0
-    for k in range(n):
-        a_new = ids_a[k]
-        b_new = ids_b[k]
-        if a_new == b_new:
-            count += 1
-        else:
-            if a_new in set_b:
-                count += 1
-            if b_new in set_a:
-                count += 1
-        set_a.add(a_new)
-        set_b.add(b_new)
-        obs_counts[k] = count
+    if len_a <= len_b:
+        ids_fixed, ids_rand = ids_a, ids_b
+    else:
+        ids_fixed, ids_rand = ids_b, ids_a
+    len_rand = len(ids_rand)
 
-    ks = np.arange(1, n + 1)
+    # --- observed overlap ---
+    obs_counts = _overlap_counts(ids_a, ids_b, n_max)
+
+    ks = np.arange(1, n_max + 1)
     overlap_frac = obs_counts / ks
-    expected_frac = ks / N
+
+    na_at_k = np.minimum(ks, len_a)
+    nb_at_k = np.minimum(ks, len_b)
+    expected_frac = (na_at_k * nb_at_k) / (ks * N)
 
     pvalues = np.array([
-        _hypergeom_pvalue(obs_counts[k], k + 1, k + 1, N)
-        for k in range(n)
+        _hypergeom_pvalue(
+            obs_counts[k], min(k + 1, len_a), min(k + 1, len_b), N,
+        )
+        for k in range(n_max)
     ])
 
-    # --- bootstrap confidence band ---
+    # --- permutation null band ---
     rng = np.random.default_rng(seed)
-    boot_fracs = np.empty((n_bootstrap, n))
+    boot_fracs = np.empty((n_bootstrap, n_max))
 
     for b in range(n_bootstrap):
-        shuffled_b = rng.permutation(ids_b)
-        s_a: set[str] = set()
-        s_b: set[str] = set()
-        cnt = 0
-        for k in range(n):
-            a_new = ids_a[k]
-            b_new = shuffled_b[k]
-            if a_new == b_new:
-                cnt += 1
-            else:
-                if a_new in s_b:
-                    cnt += 1
-                if b_new in s_a:
-                    cnt += 1
-            s_a.add(a_new)
-            s_b.add(b_new)
-            boot_fracs[b, k] = cnt / (k + 1)
+        if universe_ids is not None:
+            sampled = rng.choice(universe_ids, size=len_rand, replace=False)
+        else:
+            sampled = rng.permutation(ids_rand)
+        boot_counts = _overlap_counts(ids_fixed, sampled, n_max)
+        boot_fracs[b] = boot_counts / ks
 
     alpha = (1 - ci) / 2
     null_lo = np.percentile(boot_fracs, alpha * 100, axis=0)
@@ -310,8 +311,8 @@ def rrho_heatmap(
         Step size for the threshold grid.  Use ``step=5`` or ``step=10``
         for lists longer than ~500 to keep computation fast.
     max_k : int, optional
-        Maximum threshold to evaluate.  Defaults to the length of the
-        shorter (shared) list.
+        Maximum threshold to evaluate.  Defaults to each list's own
+        length.
     ax : matplotlib Axes, optional
     plot : bool
         If False, skip plotting and return (DataFrame, None).
@@ -327,7 +328,7 @@ def rrho_heatmap(
         values = -log10(p-value).
     ax : matplotlib Axes or None
     """
-    ids_a, ids_b, N = _shared_universe(ranking_a, ranking_b, model)
+    ids_a, ids_b, N, _ = _prepare_lists(ranking_a, ranking_b, model)
     n_a, n_b = len(ids_a), len(ids_b)
 
     if max_k is not None:
