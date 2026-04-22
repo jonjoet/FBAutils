@@ -170,7 +170,7 @@ Two complementary sweeps explore the growth–product Pareto frontier, running F
 | `pareto_fva_sweep(model, biomass_rxn, product_rxn, ...)` | Enforce increasing product lower bounds, maximise biomass, run FVA — best for overexpression targets |
 | `pareto_fva_sweep_mirror(model, biomass_rxn, product_rxn, ...)` | Enforce decreasing growth lower bounds, maximise product, run FVA — best for knockout/attenuation targets |
 
-Both return a long-format DataFrame with one row per (reaction, frontier point), including `frontier_position`, `min_flux`, `max_flux`, `midpoint`, `range`, `abs_max`, and `activity`.
+Both return a long-format DataFrame with one row per (reaction, frontier point), including `frontier_position`, `min_flux`, `max_flux`, `midpoint`, `range`, `abs_max`, `abs_min`, and `activity`. `abs_min` is the minimum absolute flux the reaction must carry (zero when the FVA range crosses zero, i.e. the reaction can be off).
 
 **Ranking**
 
@@ -183,6 +183,7 @@ Both return a long-format DataFrame with one row per (reaction, frontier point),
 
 **`rank_overexpression_candidates` methods**:
 - `method="q_slope"` (default) — FVSEOF-style linear regression of `abs_max` on frontier position.
+- `method="abs_min_slope"` — linear regression of `abs_min` on frontier position. Identifies reactions the network is *forced* to route through (abs_min > 0 means the reaction must carry flux). Stronger signal for true overexpression targets than `q_slope`, which tracks what a reaction *can* do rather than what it *must* do.
 - `method="correlation"` — signed Pearson correlation of midpoint with frontier position.
 
 **MUST sets (OptForce-style)**
@@ -203,9 +204,9 @@ Approximates OptForce MUST set analysis (Ranganathan et al. 2010, PLoS Comput Bi
 | Function | Description |
 |----------|-------------|
 | `plot_reaction_envelope(sweep_df, reaction_ids, ...)` | Shaded FVA envelope (min/max band + midpoint line) along the frontier (matplotlib) |
-| `plot_abs_max_trajectory(sweep_df, reaction_ids, ...)` | Peak achievable flux magnitude at each frontier position — recommended for mirror sweep (matplotlib) |
+| `plot_flux_trajectory(sweep_df, reaction_ids, metric, ...)` | Flux metric trajectory along the frontier; `metric="abs_max"` (default) or `"abs_min"` (matplotlib) |
 | `plot_reaction_envelope_plotly(sweep_df, reaction_ids, ...)` | Interactive Plotly version of the FVA envelope plot |
-| `plot_abs_max_trajectory_plotly(sweep_df, reaction_ids, ...)` | Interactive Plotly version of the abs_max trajectory plot |
+| `plot_flux_trajectory_plotly(sweep_df, reaction_ids, metric, ...)` | Interactive Plotly version of the flux trajectory plot |
 
 ```python
 sweep   = fbautils.pareto_fva_sweep(model, "BIOMASS", "EX_succ_e", n_points=12)
@@ -213,7 +214,7 @@ sweep_m = fbautils.pareto_fva_sweep_mirror(model, "BIOMASS", "EX_succ_e",
                                             n_points=12, min_growth_frac=0.05)
 
 ko   = fbautils.rank_knockout_candidates(sweep_m)
-oe   = fbautils.rank_overexpression_candidates(sweep)
+oe   = fbautils.rank_overexpression_candidates(sweep, method="abs_min_slope")
 ko   = fbautils.drop_objective_reactions(ko, "BIOMASS", "EX_succ_e")
 
 # MUST set classification
@@ -224,7 +225,8 @@ must[must["must_set"] != "OVERLAP"]  # non-trivial targets
 traj = fbautils.must_sets_along_frontier(sweep)
 
 fbautils.plot_reaction_envelope(sweep, ko.index[:3].tolist())
-fbautils.plot_abs_max_trajectory(sweep_m, ko.index[:3].tolist())
+fbautils.plot_flux_trajectory(sweep_m, ko.index[:3].tolist(), metric="abs_max")
+fbautils.plot_flux_trajectory(sweep, oe.index[:3].tolist(), metric="abs_min")
 ```
 
 ### rank_overlap — Statistical overlap between ranked lists

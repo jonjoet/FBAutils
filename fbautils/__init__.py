@@ -77,8 +77,10 @@ from .pareto_fva import (
     extract_must_sets,
     must_sets_along_frontier,
     plot_reaction_envelope,
+    plot_flux_trajectory,
     plot_abs_max_trajectory,
     plot_reaction_envelope_plotly,
+    plot_flux_trajectory_plotly,
     plot_abs_max_trajectory_plotly,
     drop_objective_reactions,
 )

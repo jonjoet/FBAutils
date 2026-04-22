@@ -40,7 +40,8 @@ Typical usage::
 
     comp = compare_rankings(ko, ko_m, top_n=15)
     plot_reaction_envelope(sweep, ko.index[:3].tolist())
-    plot_abs_max_trajectory(sweep_m, ko_m.index[:3].tolist())
+    plot_flux_trajectory(sweep_m, ko_m.index[:3].tolist(), metric="abs_max")
+    plot_flux_trajectory(sweep, oe.index[:3].tolist(), metric="abs_min")
 """
 
 from __future__ import annotations
@@ -109,7 +110,9 @@ def pareto_fva_sweep(
         Columns include ``product_fraction``, ``growth_fraction``,
         ``frontier_position`` (0 = max growth / no product, 1 = max
         product / no growth), ``min_flux``, ``max_flux``, ``midpoint``,
-        ``range``, ``abs_max``, ``activity``.
+        ``range``, ``abs_max``, ``abs_min``, ``activity``.
+        ``abs_min`` is the minimum absolute flux the reaction must carry
+        (zero when the FVA range crosses zero).
     """
     # Reference points: unconstrained max growth and max product
     with model:
@@ -148,6 +151,7 @@ def pareto_fva_sweep(
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
+                a_min = min(abs(lo), abs(hi)) if lo * hi > 0 else 0.0
                 records.append({
                     "reaction": rxn_id,
                     "product_level": level,
@@ -160,6 +164,7 @@ def pareto_fva_sweep(
                     "midpoint": mid,
                     "range": rng,
                     "abs_max": am,
+                    "abs_min": a_min,
                     "activity": abs(mid) + rng / 2,
                 })
 
@@ -251,6 +256,7 @@ def pareto_fva_sweep_mirror(
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
+                a_min = min(abs(lo), abs(hi)) if lo * hi > 0 else 0.0
                 records.append({
                     "reaction": rxn_id,
                     "growth_level": g_level,
@@ -267,6 +273,7 @@ def pareto_fva_sweep_mirror(
                     "midpoint": mid,
                     "range": rng,
                     "abs_max": am,
+                    "abs_min": a_min,
                     "activity": abs(mid) + rng / 2,
                 })
 
@@ -369,7 +376,11 @@ def rank_overexpression_candidates(
         Frontier position above which to evaluate tightness.
     method : str
         ``"q_slope"`` — FVSEOF-style linear regression of abs_max on
-        frontier_position (recommended, validated by Park et al. 2012).
+        frontier_position (validated by Park et al. 2012).
+        ``"abs_min_slope"`` — linear regression of abs_min on frontier
+        position.  Identifies reactions the network is *forced* to route
+        through at high product demand (abs_min > 0 means the FVA range
+        doesn't cross zero, so the reaction must carry flux).
         ``"correlation"`` — Pearson correlation of midpoint with
         frontier_position, weighted by magnitude and tightness.
 
@@ -386,10 +397,15 @@ def rank_overexpression_candidates(
 
     if method == "q_slope":
         return _rank_oe_qslope(sweep_df, pos_col, high_frac)
+    elif method == "abs_min_slope":
+        return _rank_oe_abs_min_slope(sweep_df, pos_col, high_frac)
     elif method == "correlation":
         return _rank_oe_correlation(sweep_df, pos_col, high_frac)
     else:
-        raise ValueError(f"Unknown method {method!r}; use 'q_slope' or 'correlation'.")
+        raise ValueError(
+            f"Unknown method {method!r}; use 'q_slope', 'abs_min_slope', "
+            f"or 'correlation'."
+        )
 
 
 def _rank_oe_qslope(
@@ -435,6 +451,60 @@ def _rank_oe_qslope(
             "q_slope": q_slope,
             "r_squared": r_sq,
             "abs_max_at_high": abs_max_high,
+            "range_at_high": range_high,
+            "overexpress_score": score,
+        })
+
+    return (
+        pd.DataFrame(records)
+        .set_index("reaction")
+        .sort_values("overexpress_score", ascending=False)
+    )
+
+
+def _rank_oe_abs_min_slope(
+    sweep_df: pd.DataFrame,
+    pos_col: str,
+    high_frac: float,
+) -> pd.DataFrame:
+    """Linear regression of abs_min on frontier position.
+
+    abs_min is the minimum absolute flux a reaction must carry (zero when
+    the FVA range crosses zero).  A positive slope means the reaction is
+    increasingly *forced* to be active as product demand rises — a
+    stronger signal for overexpression targets than abs_max, which only
+    shows what the reaction *can* do.
+    """
+    records = []
+    for rxn_id, grp in sweep_df.groupby("reaction"):
+        g = grp.sort_values(pos_col)
+        x = g[pos_col].values
+        y = g["abs_min"].values
+
+        if len(x) < 3 or np.std(y) < 1e-9:
+            records.append({
+                "reaction": rxn_id, "abs_min_slope": 0.0,
+                "r_squared": 0.0, "abs_min_at_high": 0.0,
+                "range_at_high": np.inf, "overexpress_score": 0.0,
+            })
+            continue
+
+        res = linregress(x, y)
+        slope = res.slope
+        r_sq = res.rvalue ** 2
+
+        high = g[g[pos_col] >= high_frac]
+        abs_min_high = high["abs_min"].mean() if len(high) > 0 else 0.0
+        range_high = high["range"].mean() if len(high) > 0 else np.inf
+
+        tightness = 1.0 / (range_high + 1e-6)
+        score = max(slope, 0.0) * r_sq * tightness
+
+        records.append({
+            "reaction": rxn_id,
+            "abs_min_slope": slope,
+            "r_squared": r_sq,
+            "abs_min_at_high": abs_min_high,
             "range_at_high": range_high,
             "overexpress_score": score,
         })
@@ -614,23 +684,26 @@ def plot_reaction_envelope(
     return ax
 
 
-def plot_abs_max_trajectory(
+def plot_flux_trajectory(
     sweep_df: pd.DataFrame,
     reaction_ids: str | list[str],
+    metric: str = "abs_max",
     x_col: str | None = None,
     ax: plt.Axes | None = None,
     title: str | None = None,
 ) -> plt.Axes:
-    """Plot abs_max trajectory for selected reactions.
-
-    This is the recommended view for the mirror sweep: it shows the
-    peak achievable flux magnitude at each frontier position, which
-    directly reveals where each reaction's capacity collapses.
+    """Plot a flux metric trajectory for selected reactions.
 
     Parameters
     ----------
     sweep_df : pd.DataFrame
     reaction_ids : str or list of str
+    metric : str
+        Column to plot on the y-axis.  ``"abs_max"`` (default) shows the
+        peak achievable flux magnitude — useful for knockout candidates
+        (mirror sweep).  ``"abs_min"`` shows the minimum flux the reaction
+        *must* carry — useful for overexpression candidates (original
+        sweep).
     x_col : str, optional
     ax : matplotlib Axes, optional
     title : str, optional
@@ -650,21 +723,39 @@ def plot_abs_max_trajectory(
             else "product_fraction"
         )
 
+    y_labels = {
+        "abs_max": "|Flux| max achievable (mmol / gDW / hr)",
+        "abs_min": "|Flux| min required (mmol / gDW / hr)",
+    }
+
     for rxn_id in reaction_ids:
         sub = sweep_df[sweep_df["reaction"] == rxn_id].sort_values(x_col)
         if sub.empty:
             continue
-        ax.plot(sub[x_col], sub["abs_max"], "o-", label=rxn_id, markersize=4)
+        ax.plot(sub[x_col], sub[metric], "o-", label=rxn_id, markersize=4)
 
     ax.axhline(0, color="k", linewidth=0.5)
     if x_col == "frontier_position":
         ax.set_xlabel("Frontier position (0 = max growth, 1 = max product)")
     else:
         ax.set_xlabel(x_col)
-    ax.set_ylabel("|Flux| max achievable (mmol / gDW / hr)")
-    ax.set_title(title or "abs_max trajectory along Pareto frontier")
+    ax.set_ylabel(y_labels.get(metric, metric))
+    ax.set_title(title or f"{metric} trajectory along Pareto frontier")
     ax.legend(fontsize=9)
     return ax
+
+
+def plot_abs_max_trajectory(
+    sweep_df: pd.DataFrame,
+    reaction_ids: str | list[str],
+    x_col: str | None = None,
+    ax: plt.Axes | None = None,
+    title: str | None = None,
+) -> plt.Axes:
+    """Plot abs_max trajectory.  Wrapper for :func:`plot_flux_trajectory`."""
+    return plot_flux_trajectory(
+        sweep_df, reaction_ids, metric="abs_max", x_col=x_col, ax=ax, title=title,
+    )
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -1050,18 +1141,21 @@ def plot_reaction_envelope_plotly(
     return fig
 
 
-def plot_abs_max_trajectory_plotly(
+def plot_flux_trajectory_plotly(
     sweep_df: pd.DataFrame,
     reaction_ids: str | list[str],
+    metric: str = "abs_max",
     x_col: str | None = None,
     title: str | None = None,
 ) -> "go.Figure":
-    """Interactive Plotly version of :func:`plot_abs_max_trajectory`.
+    """Interactive Plotly version of :func:`plot_flux_trajectory`.
 
     Parameters
     ----------
     sweep_df : pd.DataFrame
     reaction_ids : str or list of str
+    metric : str
+        Column to plot (``"abs_max"`` or ``"abs_min"``).
     x_col : str, optional
     title : str, optional
 
@@ -1070,11 +1164,16 @@ def plot_abs_max_trajectory_plotly(
     plotly.graph_objects.Figure
     """
     if go is None:
-        raise ImportError("Plotly is required for plot_abs_max_trajectory_plotly.")
+        raise ImportError("Plotly is required for plot_flux_trajectory_plotly.")
 
     if isinstance(reaction_ids, str):
         reaction_ids = [reaction_ids]
     x_col = _default_x_col(sweep_df, x_col)
+
+    y_labels = {
+        "abs_max": "|Flux| max achievable (mmol / gDW / hr)",
+        "abs_min": "|Flux| min required (mmol / gDW / hr)",
+    }
 
     fig = go.Figure()
 
@@ -1087,12 +1186,12 @@ def plot_abs_max_trajectory_plotly(
         hover = [
             f"<b>{rxn_id}</b><br>"
             f"{x_col}={x:.3f}<br>"
-            f"abs_max={am:.4f}"
-            for x, am in zip(sub[x_col], sub["abs_max"])
+            f"{metric}={val:.4f}"
+            for x, val in zip(sub[x_col], sub[metric])
         ]
 
         fig.add_trace(go.Scatter(
-            x=sub[x_col], y=sub["abs_max"],
+            x=sub[x_col], y=sub[metric],
             mode="lines+markers",
             marker=dict(size=5), line=dict(color=color),
             name=rxn_id,
@@ -1101,13 +1200,25 @@ def plot_abs_max_trajectory_plotly(
 
     fig.add_hline(y=0, line=dict(color="black", width=0.5))
     fig.update_layout(
-        title=title or "abs_max trajectory along Pareto frontier",
+        title=title or f"{metric} trajectory along Pareto frontier",
         xaxis_title=_x_axis_label(x_col),
-        yaxis_title="|Flux| max achievable (mmol / gDW / hr)",
+        yaxis_title=y_labels.get(metric, metric),
         width=900, height=500,
         margin=dict(l=60, r=20, t=60, b=50),
     )
     return fig
+
+
+def plot_abs_max_trajectory_plotly(
+    sweep_df: pd.DataFrame,
+    reaction_ids: str | list[str],
+    x_col: str | None = None,
+    title: str | None = None,
+) -> "go.Figure":
+    """Plot abs_max trajectory.  Wrapper for :func:`plot_flux_trajectory_plotly`."""
+    return plot_flux_trajectory_plotly(
+        sweep_df, reaction_ids, metric="abs_max", x_col=x_col, title=title,
+    )
 
 
 __all__ = [
@@ -1119,8 +1230,10 @@ __all__ = [
     "extract_must_sets",
     "must_sets_along_frontier",
     "plot_reaction_envelope",
+    "plot_flux_trajectory",
     "plot_abs_max_trajectory",
     "plot_reaction_envelope_plotly",
+    "plot_flux_trajectory_plotly",
     "plot_abs_max_trajectory_plotly",
     "drop_objective_reactions",
 ]
