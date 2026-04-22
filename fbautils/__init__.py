@@ -78,6 +78,8 @@ from .pareto_fva import (
     must_sets_along_frontier,
     plot_reaction_envelope,
     plot_abs_max_trajectory,
+    plot_reaction_envelope_plotly,
+    plot_abs_max_trajectory_plotly,
     drop_objective_reactions,
 )
 
@@ -85,6 +87,8 @@ from .pareto_fva import (
 from .rank_overlap import (
     overlap_accumulation,
     rrho_heatmap,
+    plot_overlap_accumulation,
+    plot_rrho_heatmap,
 )
 
 # -- fva_map: two-thickness FVA pathway visualization --

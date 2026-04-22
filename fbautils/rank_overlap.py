@@ -50,9 +50,17 @@ except ImportError:
     Model = None  # type: ignore[assignment,misc]
 
 
+try:
+    import plotly.graph_objects as go
+except ImportError:
+    go = None  # type: ignore[assignment]
+
+
 __all__ = [
     "overlap_accumulation",
     "rrho_heatmap",
+    "plot_overlap_accumulation",
+    "plot_rrho_heatmap",
 ]
 
 
@@ -382,3 +390,136 @@ def rrho_heatmap(
         ret_ax = ax
 
     return grid_df, ret_ax
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# Plotly versions
+# ════════════════════════════════════════════════════════════════════════════
+
+
+def plot_overlap_accumulation(
+    curve_df: pd.DataFrame,
+    *,
+    ci: float = 0.95,
+    labels: tuple[str, str] = ("List A", "List B"),
+    title: str | None = None,
+) -> "go.Figure":
+    """Interactive Plotly version of the overlap accumulation curve.
+
+    Parameters
+    ----------
+    curve_df : pd.DataFrame
+        Output of :func:`overlap_accumulation` — must contain columns
+        ``k``, ``overlap_fraction``, ``expected_fraction``, ``pvalue``,
+        ``overlap_count``, ``ci_lower``, ``ci_upper``.
+    ci : float
+        Confidence level (used only for the legend label).
+    labels : tuple of str
+    title : str, optional
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+    """
+    if go is None:
+        raise ImportError("Plotly is required for plot_overlap_accumulation.")
+
+    ks = curve_df["k"]
+    fig = go.Figure()
+
+    # Bootstrap CI band (lower bound, then upper with fill)
+    fig.add_trace(go.Scatter(
+        x=ks, y=curve_df["ci_lower"],
+        mode="lines", line=dict(width=0),
+        showlegend=False, hoverinfo="skip",
+    ))
+    fig.add_trace(go.Scatter(
+        x=ks, y=curve_df["ci_upper"],
+        mode="lines", line=dict(width=0),
+        fill="tonexty", fillcolor="rgba(128,128,128,0.2)",
+        name=f"Bootstrap {int(ci * 100)}% CI",
+        hoverinfo="skip",
+    ))
+
+    # Expected (random) line
+    fig.add_trace(go.Scatter(
+        x=ks, y=curve_df["expected_fraction"],
+        mode="lines", line=dict(dash="dash", color="grey"),
+        name="Expected (random)",
+        hoverinfo="skip",
+    ))
+
+    # Observed overlap
+    hover = [
+        f"k={k}<br>overlap={oc}/{k} = {of:.3f}"
+        f"<br>expected={ef:.3f}<br>p={p:.2e}"
+        for k, oc, of, ef, p in zip(
+            ks, curve_df["overlap_count"], curve_df["overlap_fraction"],
+            curve_df["expected_fraction"], curve_df["pvalue"],
+        )
+    ]
+    fig.add_trace(go.Scatter(
+        x=ks, y=curve_df["overlap_fraction"],
+        mode="lines+markers",
+        marker=dict(size=4),
+        name="Observed overlap",
+        hovertext=hover, hoverinfo="text",
+    ))
+
+    fig.update_layout(
+        title=title or f"Rank overlap: {labels[0]} vs {labels[1]}",
+        xaxis_title="Top-k threshold",
+        yaxis_title="Overlap fraction (overlap / k)",
+        width=900, height=500,
+        margin=dict(l=60, r=20, t=60, b=50),
+        legend=dict(x=0.02, y=0.98),
+    )
+    return fig
+
+
+def plot_rrho_heatmap(
+    grid_df: pd.DataFrame,
+    *,
+    labels: tuple[str, str] = ("List A", "List B"),
+    title: str | None = None,
+    colorscale: str = "YlOrRd",
+) -> "go.Figure":
+    """Interactive Plotly version of the RRHO heatmap.
+
+    Parameters
+    ----------
+    grid_df : pd.DataFrame
+        Output of :func:`rrho_heatmap` — index = top-i thresholds,
+        columns = top-j thresholds, values = -log10(p-value).
+    labels : tuple of str
+    title : str, optional
+    colorscale : str
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+    """
+    if go is None:
+        raise ImportError("Plotly is required for plot_rrho_heatmap.")
+
+    fig = go.Figure(go.Heatmap(
+        z=grid_df.values,
+        x=[int(c) for c in grid_df.columns],
+        y=[int(i) for i in grid_df.index],
+        colorscale=colorscale,
+        colorbar=dict(title="-log₁₀(p)"),
+        hovertemplate=(
+            f"top-i ({labels[0]}): %{{y}}<br>"
+            f"top-j ({labels[1]}): %{{x}}<br>"
+            "-log₁₀(p): %{z:.1f}<extra></extra>"
+        ),
+    ))
+
+    fig.update_layout(
+        title=title or f"RRHO: {labels[0]} vs {labels[1]}",
+        xaxis_title=f"Top-j threshold ({labels[1]})",
+        yaxis_title=f"Top-i threshold ({labels[0]})",
+        width=700, height=600,
+        margin=dict(l=60, r=20, t=60, b=50),
+    )
+    return fig

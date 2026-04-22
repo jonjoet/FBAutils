@@ -56,6 +56,11 @@ from scipy.stats import linregress
 from cobra import Model
 from cobra.flux_analysis import flux_variability_analysis
 
+try:
+    import plotly.graph_objects as go
+except ImportError:
+    go = None  # type: ignore[assignment]
+
 
 # ════════════════════════════════════════════════════════════════════════════
 # Sweep functions
@@ -923,6 +928,185 @@ def drop_objective_reactions(
     return ranking_df.drop(index=to_drop)
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# Plotly plotting
+# ════════════════════════════════════════════════════════════════════════════
+
+def _default_x_col(sweep_df: pd.DataFrame, x_col: str | None) -> str:
+    if x_col is not None:
+        return x_col
+    if "frontier_position" in sweep_df.columns:
+        return "frontier_position"
+    return "product_fraction"
+
+
+def _x_axis_label(x_col: str) -> str:
+    if x_col == "frontier_position":
+        return "Frontier position (0 = max growth, 1 = max product)"
+    if x_col == "product_fraction":
+        return "Product fraction (of theoretical max)"
+    if x_col == "growth_fraction":
+        return "Growth fraction (of max)"
+    return x_col
+
+
+_PLOTLY_COLORS = [
+    "rgba(55,128,191,1)",
+    "rgba(219,64,82,1)",
+    "rgba(50,171,96,1)",
+    "rgba(255,144,14,1)",
+    "rgba(128,0,128,1)",
+    "rgba(0,128,128,1)",
+    "rgba(219,148,35,1)",
+    "rgba(128,128,128,1)",
+]
+
+
+def plot_reaction_envelope_plotly(
+    sweep_df: pd.DataFrame,
+    reaction_ids: str | list[str],
+    x_col: str | None = None,
+    title: str | None = None,
+) -> "go.Figure":
+    """Interactive Plotly version of :func:`plot_reaction_envelope`.
+
+    Shaded band between min and max flux, solid line at midpoint.
+    Hover text shows flux details.
+
+    Parameters
+    ----------
+    sweep_df : pd.DataFrame
+        Output of either sweep function.
+    reaction_ids : str or list of str
+    x_col : str, optional
+    title : str, optional
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+    """
+    if go is None:
+        raise ImportError("Plotly is required for plot_reaction_envelope_plotly.")
+
+    if isinstance(reaction_ids, str):
+        reaction_ids = [reaction_ids]
+    x_col = _default_x_col(sweep_df, x_col)
+
+    fig = go.Figure()
+
+    for idx, rxn_id in enumerate(reaction_ids):
+        sub = sweep_df[sweep_df["reaction"] == rxn_id].sort_values(x_col)
+        if sub.empty:
+            warnings.warn(f"Reaction {rxn_id!r} not found in sweep data.")
+            continue
+
+        color = _PLOTLY_COLORS[idx % len(_PLOTLY_COLORS)]
+        fill_color = color.replace(",1)", ",0.15)")
+
+        hover = [
+            f"<b>{rxn_id}</b><br>"
+            f"{x_col}={x:.3f}<br>"
+            f"midpoint={mid:.4f}<br>"
+            f"min={mn:.4f}, max={mx:.4f}<br>"
+            f"range={mx - mn:.4f}"
+            for x, mid, mn, mx in zip(
+                sub[x_col], sub["midpoint"], sub["min_flux"], sub["max_flux"],
+            )
+        ]
+
+        # Upper bound (no fill yet)
+        fig.add_trace(go.Scatter(
+            x=sub[x_col], y=sub["max_flux"],
+            mode="lines", line=dict(width=0),
+            showlegend=False, hoverinfo="skip",
+        ))
+        # Lower bound with fill to upper
+        fig.add_trace(go.Scatter(
+            x=sub[x_col], y=sub["min_flux"],
+            mode="lines", line=dict(width=0),
+            fill="tonexty", fillcolor=fill_color,
+            showlegend=False, hoverinfo="skip",
+        ))
+        # Midpoint line
+        fig.add_trace(go.Scatter(
+            x=sub[x_col], y=sub["midpoint"],
+            mode="lines+markers",
+            marker=dict(size=5), line=dict(color=color),
+            name=rxn_id,
+            hovertext=hover, hoverinfo="text",
+        ))
+
+    fig.add_hline(y=0, line=dict(color="black", width=0.5))
+    fig.update_layout(
+        title=title or "FVA envelope along Pareto frontier",
+        xaxis_title=_x_axis_label(x_col),
+        yaxis_title="Flux (mmol / gDW / hr)",
+        width=900, height=500,
+        margin=dict(l=60, r=20, t=60, b=50),
+    )
+    return fig
+
+
+def plot_abs_max_trajectory_plotly(
+    sweep_df: pd.DataFrame,
+    reaction_ids: str | list[str],
+    x_col: str | None = None,
+    title: str | None = None,
+) -> "go.Figure":
+    """Interactive Plotly version of :func:`plot_abs_max_trajectory`.
+
+    Parameters
+    ----------
+    sweep_df : pd.DataFrame
+    reaction_ids : str or list of str
+    x_col : str, optional
+    title : str, optional
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+    """
+    if go is None:
+        raise ImportError("Plotly is required for plot_abs_max_trajectory_plotly.")
+
+    if isinstance(reaction_ids, str):
+        reaction_ids = [reaction_ids]
+    x_col = _default_x_col(sweep_df, x_col)
+
+    fig = go.Figure()
+
+    for idx, rxn_id in enumerate(reaction_ids):
+        sub = sweep_df[sweep_df["reaction"] == rxn_id].sort_values(x_col)
+        if sub.empty:
+            continue
+
+        color = _PLOTLY_COLORS[idx % len(_PLOTLY_COLORS)]
+        hover = [
+            f"<b>{rxn_id}</b><br>"
+            f"{x_col}={x:.3f}<br>"
+            f"abs_max={am:.4f}"
+            for x, am in zip(sub[x_col], sub["abs_max"])
+        ]
+
+        fig.add_trace(go.Scatter(
+            x=sub[x_col], y=sub["abs_max"],
+            mode="lines+markers",
+            marker=dict(size=5), line=dict(color=color),
+            name=rxn_id,
+            hovertext=hover, hoverinfo="text",
+        ))
+
+    fig.add_hline(y=0, line=dict(color="black", width=0.5))
+    fig.update_layout(
+        title=title or "abs_max trajectory along Pareto frontier",
+        xaxis_title=_x_axis_label(x_col),
+        yaxis_title="|Flux| max achievable (mmol / gDW / hr)",
+        width=900, height=500,
+        margin=dict(l=60, r=20, t=60, b=50),
+    )
+    return fig
+
+
 __all__ = [
     "pareto_fva_sweep",
     "pareto_fva_sweep_mirror",
@@ -933,5 +1117,7 @@ __all__ = [
     "must_sets_along_frontier",
     "plot_reaction_envelope",
     "plot_abs_max_trajectory",
+    "plot_reaction_envelope_plotly",
+    "plot_abs_max_trajectory_plotly",
     "drop_objective_reactions",
 ]

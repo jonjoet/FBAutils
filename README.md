@@ -202,8 +202,10 @@ Approximates OptForce MUST set analysis (Ranganathan et al. 2010, PLoS Comput Bi
 
 | Function | Description |
 |----------|-------------|
-| `plot_reaction_envelope(sweep_df, reaction_ids, ...)` | Shaded FVA envelope (min/max band + midpoint line) along the frontier |
-| `plot_abs_max_trajectory(sweep_df, reaction_ids, ...)` | Peak achievable flux magnitude at each frontier position — recommended for mirror sweep |
+| `plot_reaction_envelope(sweep_df, reaction_ids, ...)` | Shaded FVA envelope (min/max band + midpoint line) along the frontier (matplotlib) |
+| `plot_abs_max_trajectory(sweep_df, reaction_ids, ...)` | Peak achievable flux magnitude at each frontier position — recommended for mirror sweep (matplotlib) |
+| `plot_reaction_envelope_plotly(sweep_df, reaction_ids, ...)` | Interactive Plotly version of the FVA envelope plot |
+| `plot_abs_max_trajectory_plotly(sweep_df, reaction_ids, ...)` | Interactive Plotly version of the abs_max trajectory plot |
 
 ```python
 sweep   = fbautils.pareto_fva_sweep(model, "BIOMASS", "EX_succ_e", n_points=12)
@@ -231,8 +233,10 @@ Compare two ranked DataFrames (e.g. knockout candidates from original vs mirror 
 
 | Function | Description |
 |----------|-------------|
-| `overlap_accumulation(ranking_a, ranking_b, ...)` | 1D accumulation curve: overlap fraction vs top-k, with hypergeometric null and bootstrap CI |
-| `rrho_heatmap(ranking_a, ranking_b, ...)` | 2D RRHO heatmap: -log10(p-value) for overlap at every (i, j) threshold pair |
+| `overlap_accumulation(ranking_a, ranking_b, ...)` | 1D accumulation curve: overlap fraction vs top-k, with hypergeometric null and bootstrap CI (matplotlib) |
+| `rrho_heatmap(ranking_a, ranking_b, ...)` | 2D RRHO heatmap: -log10(p-value) for overlap at every (i, j) threshold pair (matplotlib) |
+| `plot_overlap_accumulation(curve_df, ...)` | Interactive Plotly version of the accumulation curve (takes DataFrame from `overlap_accumulation`) |
+| `plot_rrho_heatmap(grid_df, ...)` | Interactive Plotly version of the RRHO heatmap (takes DataFrame from `rrho_heatmap`) |
 
 Both accept `model=` to set the hypergeometric universe size (defaults to union of both indices if omitted), and follow the standard plotting convention (return `plt.Axes`, accept `ax=`).
 
