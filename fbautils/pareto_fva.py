@@ -148,6 +148,8 @@ def pareto_fva_sweep(
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
+                if np.isnan(lo) or np.isnan(hi):
+                    continue
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
@@ -253,6 +255,8 @@ def pareto_fva_sweep_mirror(
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
+                if np.isnan(lo) or np.isnan(hi):
+                    continue
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
