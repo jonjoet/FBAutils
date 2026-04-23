@@ -168,12 +168,14 @@ def overlap_accumulation(
     items of each list, compared to the hypergeometric expectation and a
     permutation null band.
 
-    **Union mode** (no model): ``N = |A ∪ B|``.  The longer list is shuffled
-    for the permutation null.
+    **Union mode** (no model): ``N = |A ∪ B|``.  Both lists are shuffled
+    independently for the permutation null, testing whether the two
+    rankings are independent.
 
     **Shared universe mode** (model provided): ``N = len(model.reactions)``.
     The permutation null resamples ``len(longer_list)`` items from the full
-    universe, testing both selection and ranking overlap.
+    universe, testing both selection and ranking overlap.  The shorter
+    list is kept fixed.
 
     Parameters
     ----------
@@ -208,12 +210,6 @@ def overlap_accumulation(
     len_a, len_b = len(ids_a), len(ids_b)
     n_max = max(len_a, len_b)
 
-    if len_a <= len_b:
-        ids_fixed, ids_rand = ids_a, ids_b
-    else:
-        ids_fixed, ids_rand = ids_b, ids_a
-    len_rand = len(ids_rand)
-
     # --- observed overlap ---
     obs_counts = _overlap_counts(ids_a, ids_b, n_max)
 
@@ -235,13 +231,23 @@ def overlap_accumulation(
     rng = np.random.default_rng(seed)
     boot_fracs = np.empty((n_bootstrap, n_max))
 
-    for b in range(n_bootstrap):
-        if universe_ids is not None:
-            sampled = rng.choice(universe_ids, size=len_rand, replace=False)
+    if universe_ids is not None:
+        # Model mode: fix shorter list, resample longer from universe
+        if len_a <= len_b:
+            ids_fixed, len_rand = ids_a, len_b
         else:
-            sampled = rng.permutation(ids_rand)
-        boot_counts = _overlap_counts(ids_fixed, sampled, n_max)
-        boot_fracs[b] = boot_counts / ks
+            ids_fixed, len_rand = ids_b, len_a
+        for b in range(n_bootstrap):
+            sampled = rng.choice(universe_ids, size=len_rand, replace=False)
+            boot_counts = _overlap_counts(ids_fixed, sampled, n_max)
+            boot_fracs[b] = boot_counts / ks
+    else:
+        # Union mode: shuffle both lists independently
+        for b in range(n_bootstrap):
+            shuf_a = rng.permutation(ids_a)
+            shuf_b = rng.permutation(ids_b)
+            boot_counts = _overlap_counts(shuf_a, shuf_b, n_max)
+            boot_fracs[b] = boot_counts / ks
 
     alpha = (1 - ci) / 2
     null_lo = np.percentile(boot_fracs, alpha * 100, axis=0)

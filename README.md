@@ -242,8 +242,8 @@ Compare two ranked DataFrames (e.g. knockout candidates from original vs mirror 
 
 Lists may have different lengths — the analysis walks to the length of the longer list. Two modes via `model=`:
 
-- **Union mode** (default, no model): `N = |A ∪ B|`. Permutation null shuffles the longer list.
-- **Shared universe mode** (`model=` provided): `N = len(model.reactions)`. Permutation null resamples from the full universe, testing both selection and ranking overlap.
+- **Union mode** (default, no model): `N = |A ∪ B|`. Permutation null shuffles both lists independently.
+- **Shared universe mode** (`model=` provided): `N = len(model.reactions)`. Permutation null resamples the longer list from the full universe, testing both selection and ranking overlap.
 
 Both follow the standard plotting convention (return `plt.Axes`, accept `ax=`).
 
