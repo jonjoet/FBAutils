@@ -98,3 +98,10 @@ from .fva_map import (
     render_fva_map,
     render_fva_map_mpl,
 )
+
+# -- ibridge: metabolite-centric target identification --
+from .ibridge import (
+    run_metscore,
+    find_bridge_reactions,
+    summarize_candidates,
+)

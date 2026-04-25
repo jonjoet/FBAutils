@@ -300,6 +300,32 @@ fig.show()
 fbautils.render_fva_map_mpl(escher_json, fva, "fva_map.png")
 ```
 
+### ibridge — Metabolite-centric target identification
+
+Reimplementation of iBridge (KAIST Systems Biology, Sang Yup Lee's lab). Identifies metabolic engineering targets by analysing how reaction fluxes co-vary with a target product across a production envelope sweep, then finding "bridge" reactions that connect negatively and positively correlated metabolites.
+
+| Function | Description |
+|----------|-------------|
+| `run_metscore(model, biomass_rxn, target_rxn, ...)` | Sweep target flux, collect MOMA-based distributions, return per-metabolite covariance scores |
+| `find_bridge_reactions(model, universal_model, metscore_df, corr, cov, ...)` | Find native and heterologous reactions bridging negative→positive metabolites (overexpression) or positive→negative (downregulation) |
+| `summarize_candidates(up_df, down_df, model, ...)` | Deduplicate candidates by stoichiometric matching, annotate Native vs Heterologous |
+
+```python
+import cobra
+import fbautils
+
+model = cobra.io.load_model("textbook")
+flux_df, corr, cov, metscore = fbautils.run_metscore(
+    model, "Biomass_Ecoli_core", "EX_succ_e"
+)
+
+uni = fbautils.load_universal("universal_model.json")
+up, down = fbautils.find_bridge_reactions(model, uni, metscore, corr, cov)
+final = fbautils.summarize_candidates(up, down, model)
+```
+
+All functions respect whatever solver is set on `model.solver`. Pass `output_dir="results/"` to any function to write CSVs compatible with the original iBridge naming convention.
+
 ## Edit list format
 
 Edits are plain Python dicts. Keep them in your notebook, a `.py` file, or wherever makes sense:
