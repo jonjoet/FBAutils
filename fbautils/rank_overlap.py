@@ -156,6 +156,7 @@ def overlap_accumulation(
     n_bootstrap: int = 1000,
     ci: float = 0.95,
     seed: int | None = None,
+    bootstrap_mode: str = "joint",
     ax: plt.Axes | None = None,
     plot: bool = True,
     labels: tuple[str, str] = ("List A", "List B"),
@@ -192,6 +193,18 @@ def overlap_accumulation(
         Coverage of the null band (default 0.95).
     seed : int, optional
         Random seed for reproducibility.
+    bootstrap_mode : {"joint", "per_k"}
+        How the permutation null band is built.
+
+        ``"joint"`` (default): draw *n_bootstrap* full permuted runs once
+        and read off the overlap fraction at every *k* from the same runs.
+        Fast — O(n_bootstrap × n_max) operations.
+
+        ``"per_k"``: for each *k* independently, draw *n_bootstrap* fresh
+        random samples of size *k* and record only the overlap fraction at
+        that *k*.  The null distribution at each *k* is statistically
+        independent of every other *k*.  Slower — O(n_bootstrap × n_max²)
+        operations — but gives a purer per-depth null.
     ax : matplotlib Axes, optional
     plot : bool
         If False, skip plotting and return (DataFrame, None).
@@ -206,6 +219,8 @@ def overlap_accumulation(
         ``expected_fraction``, ``pvalue``, ``null_lower``, ``null_upper``.
     ax : matplotlib Axes or None
     """
+    if bootstrap_mode not in {"joint", "per_k"}:
+        raise ValueError(f"bootstrap_mode must be 'joint' or 'per_k', got {bootstrap_mode!r}")
     ids_a, ids_b, N, universe_ids = _prepare_lists(ranking_a, ranking_b, model)
     len_a, len_b = len(ids_a), len(ids_b)
     n_max = max(len_a, len_b)
@@ -229,29 +244,60 @@ def overlap_accumulation(
 
     # --- permutation null band ---
     rng = np.random.default_rng(seed)
-    boot_fracs = np.empty((n_bootstrap, n_max))
-
-    if universe_ids is not None:
-        # Model mode: fix shorter list, resample longer from universe
-        if len_a <= len_b:
-            ids_fixed, len_rand = ids_a, len_b
-        else:
-            ids_fixed, len_rand = ids_b, len_a
-        for b in range(n_bootstrap):
-            sampled = rng.choice(universe_ids, size=len_rand, replace=False)
-            boot_counts = _overlap_counts(ids_fixed, sampled, n_max)
-            boot_fracs[b] = boot_counts / ks
-    else:
-        # Union mode: shuffle both lists independently
-        for b in range(n_bootstrap):
-            shuf_a = rng.permutation(ids_a)
-            shuf_b = rng.permutation(ids_b)
-            boot_counts = _overlap_counts(shuf_a, shuf_b, n_max)
-            boot_fracs[b] = boot_counts / ks
-
     alpha = (1 - ci) / 2
-    null_lo = np.percentile(boot_fracs, alpha * 100, axis=0)
-    null_hi = np.percentile(boot_fracs, (1 - alpha) * 100, axis=0)
+
+    if bootstrap_mode == "joint":
+        boot_fracs = np.empty((n_bootstrap, n_max))
+        if universe_ids is not None:
+            # Model mode: fix shorter list, resample longer from universe
+            if len_a <= len_b:
+                ids_fixed, len_rand = ids_a, len_b
+            else:
+                ids_fixed, len_rand = ids_b, len_a
+            for b in range(n_bootstrap):
+                sampled = rng.choice(universe_ids, size=len_rand, replace=False)
+                boot_counts = _overlap_counts(ids_fixed, sampled, n_max)
+                boot_fracs[b] = boot_counts / ks
+        else:
+            # Union mode: shuffle both lists independently
+            for b in range(n_bootstrap):
+                shuf_a = rng.permutation(ids_a)
+                shuf_b = rng.permutation(ids_b)
+                boot_counts = _overlap_counts(shuf_a, shuf_b, n_max)
+                boot_fracs[b] = boot_counts / ks
+        null_lo = np.percentile(boot_fracs, alpha * 100, axis=0)
+        null_hi = np.percentile(boot_fracs, (1 - alpha) * 100, axis=0)
+
+    else:  # per_k: independent n_bootstrap samples for each k
+        null_lo = np.empty(n_max)
+        null_hi = np.empty(n_max)
+        if universe_ids is not None:
+            # Model mode: fixed list in original order; resample k items from universe
+            ids_fixed = ids_a if len_a <= len_b else ids_b
+            len_rand = len_b if len_a <= len_b else len_a
+            for k_idx in range(n_max):
+                k = k_idx + 1
+                set_fixed = set(ids_fixed[:min(k, len(ids_fixed))])
+                cap_rand = min(k, len_rand)
+                fracs = np.empty(n_bootstrap)
+                for b in range(n_bootstrap):
+                    samp = set(rng.choice(universe_ids, size=cap_rand, replace=False))
+                    fracs[b] = len(set_fixed & samp) / k
+                null_lo[k_idx] = np.percentile(fracs, alpha * 100)
+                null_hi[k_idx] = np.percentile(fracs, (1 - alpha) * 100)
+        else:
+            # Union mode: random subset of size k from each list independently
+            for k_idx in range(n_max):
+                k = k_idx + 1
+                cap_a = min(k, len_a)
+                cap_b = min(k, len_b)
+                fracs = np.empty(n_bootstrap)
+                for b in range(n_bootstrap):
+                    samp_a = set(rng.choice(ids_a, size=cap_a, replace=False))
+                    samp_b = set(rng.choice(ids_b, size=cap_b, replace=False))
+                    fracs[b] = len(samp_a & samp_b) / k
+                null_lo[k_idx] = np.percentile(fracs, alpha * 100)
+                null_hi[k_idx] = np.percentile(fracs, (1 - alpha) * 100)
 
     curve_df = pd.DataFrame({
         "k": ks,

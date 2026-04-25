@@ -136,7 +136,7 @@ def pareto_fva_sweep(
             model.objective = biomass_rxn
             growth = model.slim_optimize()
 
-            if np.isnan(growth) or growth < 1e-9:
+            if np.isnan(growth):
                 continue
 
             fva = flux_variability_analysis(
@@ -148,6 +148,8 @@ def pareto_fva_sweep(
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
+                if np.isnan(lo) or np.isnan(hi):
+                    continue
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
@@ -241,7 +243,7 @@ def pareto_fva_sweep_mirror(
             model.objective = product_rxn
             max_prod = model.slim_optimize()
 
-            if np.isnan(max_prod) or max_prod < 1e-9:
+            if np.isnan(max_prod):
                 continue
 
             fva = flux_variability_analysis(
@@ -253,6 +255,8 @@ def pareto_fva_sweep_mirror(
             )
             for rxn_id, row in fva.iterrows():
                 lo, hi = row["minimum"], row["maximum"]
+                if np.isnan(lo) or np.isnan(hi):
+                    continue
                 mid = (lo + hi) / 2
                 rng = hi - lo
                 am = max(abs(lo), abs(hi))
