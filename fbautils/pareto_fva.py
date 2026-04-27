@@ -379,8 +379,13 @@ def rank_overexpression_candidates(
     high_frac : float
         Frontier position above which to evaluate tightness.
     method : str
-        ``"q_slope"`` — FVSEOF-style linear regression of abs_max on
-        frontier_position (validated by Park et al. 2012).
+        ``"fvseof"`` — exact reproduction of the Park et al. 2012 method.
+        Filters for reactions with positive qslope (linear regression of
+        Vavg on frontier_position), ranks by qslope magnitude, and
+        uses smaller l_sol (FVA range) as a tiebreaker.
+        ``"q_slope"`` — enhanced variant of FVSEOF.  Same Vavg regression,
+        but combines slope, R², and tightness (1/range) into a single
+        composite score: ``max(qslope, 0) × R² × (1 / range)``.
         ``"abs_min_slope"`` — linear regression of abs_min on frontier
         position.  Identifies reactions the network is *forced* to route
         through at high product demand (abs_min > 0 means the FVA range
@@ -399,7 +404,9 @@ def rank_overexpression_candidates(
         else "product_fraction"
     )
 
-    if method == "q_slope":
+    if method == "fvseof":
+        return _rank_oe_fvseof(sweep_df, pos_col, high_frac)
+    elif method == "q_slope":
         return _rank_oe_qslope(sweep_df, pos_col, high_frac)
     elif method == "abs_min_slope":
         return _rank_oe_abs_min_slope(sweep_df, pos_col, high_frac)
@@ -407,9 +414,63 @@ def rank_overexpression_candidates(
         return _rank_oe_correlation(sweep_df, pos_col, high_frac)
     else:
         raise ValueError(
-            f"Unknown method {method!r}; use 'q_slope', 'abs_min_slope', "
-            f"or 'correlation'."
+            f"Unknown method {method!r}; use 'fvseof', 'q_slope', "
+            f"'abs_min_slope', or 'correlation'."
         )
+
+
+def _rank_oe_fvseof(
+    sweep_df: pd.DataFrame,
+    pos_col: str,
+    high_frac: float,
+) -> pd.DataFrame:
+    """Exact reproduction of Park et al. 2012 FVSEOF scoring.
+
+    Vavg = (FVA_max + FVA_min) / 2 (midpoint).
+    l_sol = FVA_max - FVA_min (range / flux capacity).
+    qslope = slope of linear regression of Vavg on enforced production rate.
+
+    Candidates are filtered to positive qslope only, then ranked by
+    qslope descending with smaller l_sol as a tiebreaker (reactions with
+    tighter FVA ranges are preferred).
+    """
+    records = []
+    for rxn_id, grp in sweep_df.groupby("reaction"):
+        g = grp.sort_values(pos_col)
+        x = g[pos_col].values
+        y = g["midpoint"].values
+
+        if len(x) < 3 or np.std(y) < 1e-9:
+            records.append({
+                "reaction": rxn_id, "q_slope": 0.0,
+                "l_sol_at_high": np.inf, "overexpress_score": 0.0,
+            })
+            continue
+
+        res = linregress(x, y)
+        q_slope = res.slope
+
+        high = g[g[pos_col] >= high_frac]
+        l_sol_high = high["range"].mean() if len(high) > 0 else np.inf
+
+        # Paper: only positive qslope reactions are candidates
+        score = max(q_slope, 0.0)
+
+        records.append({
+            "reaction": rxn_id,
+            "q_slope": q_slope,
+            "l_sol_at_high": l_sol_high,
+            "overexpress_score": score,
+        })
+
+    return (
+        pd.DataFrame(records)
+        .set_index("reaction")
+        .sort_values(
+            ["overexpress_score", "l_sol_at_high"],
+            ascending=[False, True],
+        )
+    )
 
 
 def _rank_oe_qslope(
@@ -417,21 +478,22 @@ def _rank_oe_qslope(
     pos_col: str,
     high_frac: float,
 ) -> pd.DataFrame:
-    """FVSEOF-style: linear regression of abs_max on frontier position.
+    """Enhanced FVSEOF variant: Vavg regression with composite scoring.
 
-    Positive slope = flux magnitude rises with product demand.
-    Score = slope × R² × tightness_at_high_product.
+    Same regression as the original paper (midpoint/Vavg on frontier
+    position) but combines slope, R², and tightness into a single score:
+    ``max(qslope, 0) × R² × (1 / range_at_high)``.
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
         g = grp.sort_values(pos_col)
         x = g[pos_col].values
-        y = g["abs_max"].values
+        y = g["midpoint"].values
 
         if len(x) < 3 or np.std(y) < 1e-9:
             records.append({
                 "reaction": rxn_id, "q_slope": 0.0, "r_squared": 0.0,
-                "abs_max_at_high": 0.0, "range_at_high": np.inf,
+                "midpoint_at_high": 0.0, "range_at_high": np.inf,
                 "overexpress_score": 0.0,
             })
             continue
@@ -441,7 +503,7 @@ def _rank_oe_qslope(
         r_sq = res.rvalue ** 2
 
         high = g[g[pos_col] >= high_frac]
-        abs_max_high = high["abs_max"].mean() if len(high) > 0 else 0.0
+        midpoint_high = high["midpoint"].mean() if len(high) > 0 else 0.0
         range_high = high["range"].mean() if len(high) > 0 else np.inf
 
         # Tightness: prefer narrow FVA range at high product
@@ -454,7 +516,7 @@ def _rank_oe_qslope(
             "reaction": rxn_id,
             "q_slope": q_slope,
             "r_squared": r_sq,
-            "abs_max_at_high": abs_max_high,
+            "midpoint_at_high": midpoint_high,
             "range_at_high": range_high,
             "overexpress_score": score,
         })

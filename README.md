@@ -182,8 +182,9 @@ Both return a long-format DataFrame with one row per (reaction, frontier point),
 | `drop_objective_reactions(ranking_df, *rxn_ids)` | Remove biomass/product reactions that trivially dominate rankings |
 
 **`rank_overexpression_candidates` methods**:
-- `method="q_slope"` (default) — FVSEOF-style linear regression of `abs_max` on frontier position.
-- `method="abs_min_slope"` — linear regression of `abs_min` on frontier position. Identifies reactions the network is *forced* to route through (abs_min > 0 means the reaction must carry flux). Stronger signal for true overexpression targets than `q_slope`, which tracks what a reaction *can* do rather than what it *must* do.
+- `method="fvseof"` — exact reproduction of Park et al. 2012. Ranks by qslope (linear regression of Vavg on frontier position), tiebreaks by smaller l_sol (FVA range).
+- `method="q_slope"` (default) — enhanced FVSEOF variant. Same Vavg regression, but scores as `qslope × R² × (1/range)` for a single composite ranking.
+- `method="abs_min_slope"` — linear regression of `abs_min` on frontier position. Identifies reactions the network is *forced* to route through (abs_min > 0 means the reaction must carry flux).
 - `method="correlation"` — signed Pearson correlation of midpoint with frontier position.
 
 **MUST sets (OptForce-style)**
