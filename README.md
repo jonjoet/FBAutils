@@ -183,9 +183,9 @@ Both return a long-format DataFrame with one row per (reaction, frontier point),
 
 **`rank_overexpression_candidates` methods**:
 - `method="fvseof"` — exact reproduction of Park et al. 2012. Ranks by qslope (linear regression of Vavg on frontier position), tiebreaks by smaller l_sol (FVA range).
-- `method="q_slope"` (default) — enhanced FVSEOF variant. Same Vavg regression, but scores as `qslope × R² × (1/range)` for a single composite ranking.
+- `method="q_slope"` (default) — enhanced FVSEOF variant. Same Vavg regression, scored as `qslope × R²`; smaller FVA range at high product is used as a tiebreaker.
 - `method="abs_min_slope"` — linear regression of `abs_min` on frontier position. Identifies reactions the network is *forced* to route through (abs_min > 0 means the reaction must carry flux).
-- `method="correlation"` — signed Pearson correlation of midpoint with frontier position.
+- `method="kim_min_corr"` — Pearson correlation of minimum flux with frontier position (Kim, Kim & Lee 2025, Nat Commun 16:2869).
 
 **MUST sets (OptForce-style)**
 

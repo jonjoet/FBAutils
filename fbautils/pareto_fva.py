@@ -19,6 +19,7 @@ Mirror sweep (novel):
 See also:
     FSEOF  — Choi et al. 2010, Metab Eng 12(4):329-37
     FVSEOF — Park et al. 2012, BMC Syst Biol 6:106
+    FVSEOF min-flux variant — Kim, Kim & Lee 2025, Nat Commun 16:2869
     OptForce — Ranganathan et al. 2010, PLoS Comput Biol 6(4):e1000744
 
 Typical usage::
@@ -384,14 +385,14 @@ def rank_overexpression_candidates(
         Vavg on frontier_position), ranks by qslope magnitude, and
         uses smaller l_sol (FVA range) as a tiebreaker.
         ``"q_slope"`` — enhanced variant of FVSEOF.  Same Vavg regression,
-        but combines slope, R², and tightness (1/range) into a single
-        composite score: ``max(qslope, 0) × R² × (1 / range)``.
+        scored as ``max(qslope, 0) × R²``; smaller FVA range at high
+        product is used as a tiebreaker.
         ``"abs_min_slope"`` — linear regression of abs_min on frontier
         position.  Identifies reactions the network is *forced* to route
         through at high product demand (abs_min > 0 means the FVA range
         doesn't cross zero, so the reaction must carry flux).
-        ``"correlation"`` — Pearson correlation of midpoint with
-        frontier_position, weighted by magnitude and tightness.
+        ``"kim_min_corr"`` — Pearson correlation of minimum flux with
+        frontier_position (Kim, Kim & Lee 2025, Nat Commun 16:2869).
 
     Returns
     -------
@@ -410,12 +411,12 @@ def rank_overexpression_candidates(
         return _rank_oe_qslope(sweep_df, pos_col, high_frac)
     elif method == "abs_min_slope":
         return _rank_oe_abs_min_slope(sweep_df, pos_col, high_frac)
-    elif method == "correlation":
-        return _rank_oe_correlation(sweep_df, pos_col, high_frac)
+    elif method == "kim_min_corr":
+        return _rank_oe_kim_min_corr(sweep_df, pos_col, high_frac)
     else:
         raise ValueError(
             f"Unknown method {method!r}; use 'fvseof', 'q_slope', "
-            f"'abs_min_slope', or 'correlation'."
+            f"'abs_min_slope', or 'kim_min_corr'."
         )
 
 
@@ -478,11 +479,11 @@ def _rank_oe_qslope(
     pos_col: str,
     high_frac: float,
 ) -> pd.DataFrame:
-    """Enhanced FVSEOF variant: Vavg regression with composite scoring.
+    """Enhanced FVSEOF variant: Vavg regression weighted by R².
 
     Same regression as the original paper (midpoint/Vavg on frontier
-    position) but combines slope, R², and tightness into a single score:
-    ``max(qslope, 0) × R² × (1 / range_at_high)``.
+    position) but scores as ``max(qslope, 0) × R²``.  Smaller FVA range
+    at high product is used as a tiebreaker (ascending).
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
@@ -506,11 +507,7 @@ def _rank_oe_qslope(
         midpoint_high = high["midpoint"].mean() if len(high) > 0 else 0.0
         range_high = high["range"].mean() if len(high) > 0 else np.inf
 
-        # Tightness: prefer narrow FVA range at high product
-        tightness = 1.0 / (range_high + 1e-6)
-
-        # Only reward *positive* slope (flux increases with product)
-        score = max(q_slope, 0.0) * r_sq * tightness
+        score = max(q_slope, 0.0) * r_sq
 
         records.append({
             "reaction": rxn_id,
@@ -524,7 +521,10 @@ def _rank_oe_qslope(
     return (
         pd.DataFrame(records)
         .set_index("reaction")
-        .sort_values("overexpress_score", ascending=False)
+        .sort_values(
+            ["overexpress_score", "range_at_high"],
+            ascending=[False, True],
+        )
     )
 
 
@@ -533,13 +533,12 @@ def _rank_oe_abs_min_slope(
     pos_col: str,
     high_frac: float,
 ) -> pd.DataFrame:
-    """Linear regression of abs_min on frontier position.
+    """Linear regression of abs_min on frontier position, weighted by R².
 
     abs_min is the minimum absolute flux a reaction must carry (zero when
     the FVA range crosses zero).  A positive slope means the reaction is
-    increasingly *forced* to be active as product demand rises — a
-    stronger signal for overexpression targets than abs_max, which only
-    shows what the reaction *can* do.
+    increasingly *forced* to be active as product demand rises.  Smaller
+    FVA range at high product is used as a tiebreaker.
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
@@ -563,8 +562,7 @@ def _rank_oe_abs_min_slope(
         abs_min_high = high["abs_min"].mean() if len(high) > 0 else 0.0
         range_high = high["range"].mean() if len(high) > 0 else np.inf
 
-        tightness = 1.0 / (range_high + 1e-6)
-        score = max(slope, 0.0) * r_sq * tightness
+        score = max(slope, 0.0) * r_sq
 
         records.append({
             "reaction": rxn_id,
@@ -578,55 +576,55 @@ def _rank_oe_abs_min_slope(
     return (
         pd.DataFrame(records)
         .set_index("reaction")
-        .sort_values("overexpress_score", ascending=False)
+        .sort_values(
+            ["overexpress_score", "range_at_high"],
+            ascending=[False, True],
+        )
     )
 
 
-def _rank_oe_correlation(
+def _rank_oe_kim_min_corr(
     sweep_df: pd.DataFrame,
     pos_col: str,
     high_frac: float,
     tol: float = 1e-6,
 ) -> pd.DataFrame:
-    """Correlation-based: signed Pearson r of midpoint with frontier position.
+    """Pearson correlation of min_flux with frontier position.
 
-    Unlike the original conversation code, this uses *signed* correlation
-    so that reactions whose flux *decreases* with product are NOT scored
-    as overexpression targets.
+    Reproduction of the FVSEOF variant in Kim, Kim & Lee 2025
+    (Nat Commun 16:2869).  Reactions with positive correlation between
+    their FVA minimum flux and enforced product rate are selected as
+    upregulation targets.  Smaller FVA range at high product is used
+    as a tiebreaker.
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
         g = grp.sort_values(pos_col)
 
-        if g["midpoint"].std() < tol:
+        if g["min_flux"].std() < tol:
             corr = 0.0
         else:
-            corr = g["midpoint"].corr(g[pos_col])
+            corr = g["min_flux"].corr(g[pos_col])
 
         high = g[g[pos_col] >= high_frac]
-        max_abs_mid = g["midpoint"].abs().max()
-        mean_range_high = high["range"].mean() if len(high) > 0 else np.inf
+        range_high = high["range"].mean() if len(high) > 0 else np.inf
 
-        # Only reward positive correlation (flux increases with product).
-        # Negative corr means flux *decreases* — that's a KO signal.
-        score = (
-            max(corr, 0.0)
-            * max_abs_mid
-            / (mean_range_high + tol)
-        )
+        score = max(corr, 0.0)
 
         records.append({
             "reaction": rxn_id,
-            "midpoint_product_corr": corr,
-            "max_abs_midpoint": max_abs_mid,
-            "mean_range_high_product": mean_range_high,
+            "min_flux_corr": corr,
+            "range_at_high": range_high,
             "overexpress_score": score,
         })
 
     return (
         pd.DataFrame(records)
         .set_index("reaction")
-        .sort_values("overexpress_score", ascending=False)
+        .sort_values(
+            ["overexpress_score", "range_at_high"],
+            ascending=[False, True],
+        )
     )
 
 
