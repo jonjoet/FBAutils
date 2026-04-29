@@ -72,7 +72,7 @@ class _PrettyDict(dict):
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers (also used by model_prep and bigg_utils)
+# Internal helpers (also used by model_prep)
 # ---------------------------------------------------------------------------
 
 def _fuzzy_match(query, candidates, top_n=10):

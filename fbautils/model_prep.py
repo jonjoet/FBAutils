@@ -10,10 +10,12 @@ Usage:
     from fbautils.model_prep import transport_and_exchange_edits
 """
 
+import json
 import warnings
 
 import cobra
 import cobra.manipulation
+from cobra.io.dict import model_from_dict
 
 from .model_query import _suggest_id
 
@@ -1488,3 +1490,311 @@ def _format_prev_state(prev):
     for k, v in prev.items():
         parts.append(f"{k}={v}")
     return "; ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Import reactions from another model (formerly bigg_utils)
+# ---------------------------------------------------------------------------
+
+_universal_cache = {}
+
+
+def load_universal(path, force_reload=False):
+    """Load the BiGG universal model from disk.
+
+    The BiGG universal model is distributed as JSON
+    (``universal_model.json``), though SBML files are also supported.
+    The loader is chosen from the file extension: ``.json`` uses
+    ``cobra.io.load_json_model``; anything else falls back to
+    ``cobra.io.read_sbml_model``.
+
+    The model is cached after the first load so subsequent calls return
+    instantly. Pass ``force_reload=True`` to re-read from disk.
+
+    Parameters
+    ----------
+    path : str
+        Path to the universal model file (``.json`` or SBML).
+    force_reload : bool
+        If True, reload even if already cached.
+
+    Returns
+    -------
+    cobra.Model
+    """
+    if path in _universal_cache and not force_reload:
+        return _universal_cache[path]
+
+    print(f"Loading universal model from {path} (this may take a moment)...")
+    if path.lower().endswith(".json"):
+        with open(path, "r") as fh:
+            obj = json.load(fh)
+        _normalize_bigg_annotations(obj)
+        model = model_from_dict(obj)
+    else:
+        model = cobra.io.read_sbml_model(path)
+    _universal_cache[path] = model
+    print(f"  Loaded: {len(model.reactions)} reactions, "
+          f"{len(model.metabolites)} metabolites")
+    return model
+
+
+def check_metabolite_overlap(rxn_id, model, sbml_path=None, source_model=None):
+    """Check which metabolites from a source reaction exist in the working model.
+
+    Parameters
+    ----------
+    rxn_id : str
+        Reaction ID in the source model.
+    model : cobra.Model
+        The working model to check against.
+    sbml_path : str, optional
+        Path to a universal model file (loaded and cached automatically).
+    source_model : cobra.Model, optional
+        Pre-loaded source model containing the reaction.
+
+    Returns
+    -------
+    dict
+        Keys: reaction_id, found (list), missing (list).
+    """
+    src = _resolve_source(sbml_path, source_model)
+    rxn = src.reactions.get_by_id(rxn_id)
+
+    found = []
+    missing = []
+    for met in rxn.metabolites:
+        if met.id in model.metabolites:
+            found.append(met.id)
+        else:
+            missing.append(met.id)
+
+    result = {
+        "reaction_id": rxn_id,
+        "found": sorted(found),
+        "missing": sorted(missing),
+    }
+
+    print(f"Metabolite overlap for {rxn_id}:")
+    print(f"  Already in model ({len(found)}): {', '.join(sorted(found)) or '(none)'}")
+    print(f"  Need to add ({len(missing)}): {', '.join(sorted(missing)) or '(none)'}")
+
+    return result
+
+
+def reaction_to_edits(rxn_id, compartment="c", sbml_path=None, source_model=None,
+                      reason="", replacement=None, skip_existing_metabolites=True):
+    """Convert a reaction from a source model into edit dicts for apply_edits.
+
+    Generates ``add_metabolite`` edits for metabolites not typically found
+    in target models, followed by one ``add_reaction`` edit.
+
+    Compartment mapping: metabolite IDs in the source model usually end
+    with a compartment suffix (e.g., ``_c``, ``_e``). These suffixes are
+    preserved as-is. If a metabolite has no recognized compartment suffix,
+    the ``compartment`` parameter is used as the default.
+
+    Parameters
+    ----------
+    rxn_id : str
+        Reaction ID in the source model.
+    compartment : str
+        Default compartment for metabolites without a compartment suffix.
+    sbml_path : str, optional
+        Path to a universal model file (loaded and cached automatically).
+    source_model : cobra.Model, optional
+        Pre-loaded source model containing the reaction.
+    reason : str
+        Reason string to include in every generated edit dict.
+    replacement : dict, optional
+        Maps source metabolite IDs to target model IDs for cases where
+        the target model uses non-standard naming. For example::
+
+            replacement={"glc__D_c": "glc_c", "nad_c": "NAD_c"}
+
+        Metabolites not present in ``replacement`` keep their source ID.
+    skip_existing_metabolites : bool
+        If True (default), generated ``add_metabolite`` edits include
+        ``skip_if_exists=True`` so that metabolites already present in the
+        target model are silently skipped rather than raising an error.
+
+    Returns
+    -------
+    list of dict
+        Edit dicts ready to append to an edit list and pass to
+        ``apply_edits``.
+    """
+    src = _resolve_source(sbml_path, source_model)
+    rxn = src.reactions.get_by_id(rxn_id)
+
+    replacement = replacement or {}
+    edits = []
+    met_id_map = {}
+
+    for met, coeff in rxn.metabolites.items():
+        target_id = replacement.get(met.id, met.id)
+        target_compartment = met.compartment or _infer_compartment(met.id, compartment)
+
+        met_id_map[met.id] = target_id
+
+        met_edit = {
+            "type": "add_metabolite",
+            "id": target_id,
+            "name": met.name or target_id,
+            "formula": met.formula or "",
+            "compartment": target_compartment,
+            "charge": met.charge if met.charge is not None else 0,
+            "reason": reason or f"Metabolite for {rxn_id} (from source model)",
+        }
+        if skip_existing_metabolites:
+            met_edit["skip_if_exists"] = True
+        edits.append(met_edit)
+
+    stoich = {met_id_map[m.id]: c for m, c in rxn.metabolites.items()}
+    rxn_edit = {
+        "type": "add_reaction",
+        "id": rxn_id,
+        "name": rxn.name or rxn_id,
+        "metabolites": stoich,
+        "bounds": [rxn.lower_bound, rxn.upper_bound],
+        "reason": reason or f"Added from source model",
+    }
+    if rxn.gene_reaction_rule:
+        rxn_edit["gene_reaction_rule"] = rxn.gene_reaction_rule
+    if rxn.subsystem:
+        rxn_edit["subsystem"] = rxn.subsystem
+
+    edits.append(rxn_edit)
+
+    print(f"Generated {len(edits)} edits for reaction {rxn_id}:")
+    print(f"  {len(edits) - 1} add_metabolite + 1 add_reaction")
+    print(f"  Equation: {rxn.reaction}")
+    if replacement:
+        print(f"  ID replacements applied: {replacement}")
+
+    return edits
+
+
+def pathway_to_edits(rxn_ids, compartment="c", sbml_path=None, source_model=None,
+                     reason="", replacement=None, skip_existing_metabolites=True,
+                     model=None, avoid_list=None):
+    """Convert multiple source model reactions into an ordered edit list.
+
+    Deduplicates ``add_metabolite`` edits when the same metabolite appears
+    in multiple reactions.
+
+    Parameters
+    ----------
+    rxn_ids : list of str
+        Reaction IDs in the source model.
+    compartment : str
+        Default compartment for unmapped metabolites.
+    sbml_path : str, optional
+        Path to a universal model file (loaded and cached automatically).
+    source_model : cobra.Model, optional
+        Pre-loaded source model containing the reactions.
+    reason : str
+    replacement : dict, optional
+        Maps source metabolite IDs to target model IDs. Passed through to
+        each ``reaction_to_edits`` call.
+    skip_existing_metabolites : bool
+        Passed through to each ``reaction_to_edits`` call (default True).
+    model : cobra.Model, optional
+        If provided, reactions whose IDs already appear in this model are
+        automatically skipped (equivalent to adding them to ``avoid_list``).
+    avoid_list : list of str, optional
+        Explicit list of reaction IDs to skip unconditionally.
+
+    Returns
+    -------
+    list of dict
+        Edit dicts (add_metabolite edits first, then add_reaction edits).
+    """
+    src = _resolve_source(sbml_path, source_model)
+
+    skip_ids = set(avoid_list or [])
+    if model is not None:
+        skip_ids.update(r.id for r in model.reactions)
+
+    seen_mets = set()
+    met_edits = []
+    rxn_edits = []
+
+    for rxn_id in rxn_ids:
+        if rxn_id in skip_ids:
+            print(f"  Skipping {rxn_id} (already in model or in avoid_list)")
+            continue
+
+        edits = reaction_to_edits(
+            rxn_id, compartment=compartment, source_model=src,
+            reason=reason, replacement=replacement,
+            skip_existing_metabolites=skip_existing_metabolites,
+        )
+        for e in edits:
+            if e["type"] == "add_metabolite":
+                if e["id"] not in seen_mets:
+                    seen_mets.add(e["id"])
+                    met_edits.append(e)
+            else:
+                rxn_edits.append(e)
+
+    all_edits = met_edits + rxn_edits
+
+    print(f"\nPathway summary: {len(met_edits)} metabolites + {len(rxn_edits)} reactions")
+
+    return all_edits
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers for reaction import
+# ---------------------------------------------------------------------------
+
+def _resolve_source(sbml_path, source_model):
+    """Get the source model from either argument."""
+    if source_model is not None:
+        return source_model
+    if sbml_path is not None:
+        return load_universal(sbml_path)
+    raise ValueError(
+        "Provide either sbml_path or source_model (pre-loaded model)."
+    )
+
+
+def _normalize_bigg_annotations(obj):
+    """Convert BiGG JSON list-style annotations into dicts in-place.
+
+    The BiGG universal JSON stores annotations as lists of ``[key, value]``
+    pairs; cobra's ``model_from_dict`` requires dicts. Duplicate keys are
+    collapsed into a list of values so no identifiers are lost.
+    """
+    def fix(entries):
+        for entry in entries:
+            ann = entry.get("annotation")
+            if not isinstance(ann, list):
+                continue
+            as_dict = {}
+            for pair in ann:
+                if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+                    continue
+                key, value = pair
+                if key in as_dict:
+                    existing = as_dict[key]
+                    if isinstance(existing, list):
+                        existing.append(value)
+                    else:
+                        as_dict[key] = [existing, value]
+                else:
+                    as_dict[key] = value
+            entry["annotation"] = as_dict
+
+    fix(obj.get("metabolites", []))
+    fix(obj.get("reactions", []))
+    fix(obj.get("genes", []))
+
+
+def _infer_compartment(met_id, default="c"):
+    """Infer compartment from a metabolite ID suffix like _c, _e, _p."""
+    for suffix in ("_c", "_e", "_p", "_m", "_x", "_r", "_n", "_v", "_l"):
+        if met_id.endswith(suffix):
+            return suffix[1:]
+    return default

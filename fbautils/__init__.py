@@ -44,11 +44,9 @@ from .model_prep import (
     expand_edits_to_form,
 )
 
-# -- bigg_utils: universal model integration --
-from .bigg_utils import (
+# -- model_prep: import reactions from another model (formerly bigg_utils) --
+from .model_prep import (
     load_universal,
-    search_universal,
-    reaction_detail,
     check_metabolite_overlap,
     reaction_to_edits,
     pathway_to_edits,

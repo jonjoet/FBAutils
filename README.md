@@ -31,8 +31,8 @@ fbautils.metabolite_reactions(model, "pyr_c")
 
 # Add a reaction from the BiGG universal model
 uni = fbautils.load_universal("universal_model.json")
-fbautils.search_universal("fumarase", universal=uni)
-new_edits = fbautils.reaction_to_edits("FUM", universal=uni,
+fbautils.search(uni, "fumarase")
+new_edits = fbautils.reaction_to_edits("FUM", source_model=uni,
                                         reason="Add fumarase from BiGG")
 ```
 
@@ -101,17 +101,15 @@ Fuzzy search, queries, and diagnostics for exploring a loaded model.
 
 `reaction_feasibility_check` runs flux variability analysis and classifies each reaction as feasible or infeasible in the current model context. Useful after adding a heterologous pathway to check whether new reactions are connected to the rest of the network.
 
-### bigg_utils — BiGG universal model
+### Importing reactions from another model
 
-Browse and import reactions from the BiGG universal model.
+Load a source model and convert its reactions into edit dicts for `apply_edits`. Works with any COBRA model as the source (including the BiGG universal model).
 
 | Function | Description |
 |----------|-------------|
-| `load_universal(path)` | Load and cache the universal model (JSON or SBML) |
-| `search_universal(query, ...)` | Fuzzy search the universal model |
-| `reaction_detail(rxn_id, ...)` | Full details of a universal reaction |
-| `check_metabolite_overlap(rxn_id, model, ...)` | Which metabolites already exist in your model |
-| `reaction_to_edits(rxn_id, ...)` | Convert a universal reaction to edit dicts |
+| `load_universal(path)` | Load and cache the BiGG universal model (JSON or SBML) |
+| `check_metabolite_overlap(rxn_id, model, ...)` | Which metabolites from a source reaction already exist in your model |
+| `reaction_to_edits(rxn_id, ...)` | Convert a source model reaction to edit dicts |
 | `pathway_to_edits(rxn_ids, ...)` | Convert multiple reactions, deduplicating metabolites |
 
 **`reaction_to_edits` options**:
@@ -476,7 +474,7 @@ When the target model uses non-standard metabolite IDs, use the `replacement` di
 uni = fbautils.load_universal("universal_model.json")
 
 edits = fbautils.reaction_to_edits(
-    "HEX1", universal=uni,
+    "HEX1", source_model=uni,
     replacement={"glc__D_c": "glc_c", "atp_c": "ATP_c"},
     reason="Add hexokinase from BiGG",
 )
@@ -496,7 +494,7 @@ in place:
 ```python
 from pprint import pprint
 
-edits = fbautils.pathway_to_edits(["FUM", "MDH"], universal=uni)
+edits = fbautils.pathway_to_edits(["FUM", "MDH"], source_model=uni)
 
 form = fbautils.expand_edits_to_form(edits)
 pprint(form, sort_dicts=False, width=100)
@@ -525,7 +523,7 @@ For a single blank edit of a given type, use `edit_template("add_reaction")`.
 per-edit reason, walk the list with `annotate_edits_interactively`:
 
 ```python
-edits = fbautils.pathway_to_edits(["FUM", "MDH", "SUCDi"], universal=uni)
+edits = fbautils.pathway_to_edits(["FUM", "MDH", "SUCDi"], source_model=uni)
 
 # Prompts for a reason per edit; writes to edit["reason"] in place
 reasons = fbautils.annotate_edits_interactively(edits)
