@@ -1,0 +1,17 @@
+[project]
+name = "fbautils"
+version = "0.1.0"
+description = "Utility functions for FBA model analysis in Jupyter notebooks, built on COBRApy."
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = [
+    "cobra>=0.22",
+    "plotly>=5.0",
+    "matplotlib>=3.5",
+    "scipy>=1.7",
+    "pandas>=1.3",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
