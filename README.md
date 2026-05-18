@@ -129,11 +129,15 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 | Function | Description |
 |----------|-------------|
 | `reaction_fluxes(model, solution, reaction_ids)` | DataFrame of reaction details with solved flux values |
+| `boundary_mass_flows(model, solution, biomass_rxn_id, ...)` | Boundary flows sized by mass (g/gDW/hr) — visually balanced Sankey input |
 | `boundary_flows(model, solution, biomass_rxn_id, ...)` | All inputs and outputs including biomass, at element or compound level |
 | `branch_point_flows(model, solution, met_id, ...)` | Flux contributions at a single metabolite branch point |
 | `element_balance_check(model, solution, biomass_rxn_id)` | Element conservation check across model boundaries |
 
-**`boundary_flows` options**:
+**`boundary_mass_flows`** is the recommended starting point for boundary flow analysis. It multiplies each compound's molar flux by its molecular weight to give g/gDW/hr — the units metabolic engineers typically work in. Because mass is conserved, the resulting Sankey diagram is visually balanced (total uptake width = total output width). Options:
+- `exclude_mets={"h2o_e", "h_e"}` — exclude specific metabolites. Biomass uses MW = 1 g/mmol by convention. Metabolites without a valid `formula_weight` are silently dropped.
+
+**`boundary_flows`** provides finer-grained element-level or compound-level views when you need to trace specific atoms (e.g. carbon accounting). Options:
 - `by_element=True` (default) — decompose flows into per-element atom flows. `by_element=False` gives per-compound flows instead.
 - `elements=["C", "N"]` — filter to specific elements (only with `by_element=True`).
 - `biomass_residual=True` — compute biomass as residual (uptake − secretion) when the biomass reaction has pseudo-metabolites without formulas.
@@ -150,7 +154,8 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 
 | Function | Input | Description |
 |----------|-------|-------------|
-| `plot_boundary_sankey(df, ...)` | `boundary_flows(by_element=True)` | Sankey: uptake → Metabolism → secretion/biomass, colored by element |
+| `plot_boundary_sankey_mass(df, ...)` | `boundary_mass_flows` | **Recommended.** Sankey sized by mass (g/gDW/hr) — visually balanced |
+| `plot_boundary_sankey(df, ...)` | `boundary_flows(by_element=True)` | Sankey colored by element — useful for tracing specific atoms |
 | `plot_branch_waterfall(df, ...)` | `branch_point_flows` | Waterfall: producers step up, consumers step down, residual bar |
 | `plot_branch_diverging(df, ...)` | `branch_point_flows` | Diverging horizontal bars, stacked by element if available |
 | `plot_branch_sankey(df, ...)` | `branch_point_flows` | Sankey: producing → metabolite → consuming reactions |
