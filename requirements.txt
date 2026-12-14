@@ -1,5 +1,2 @@
-cobra>=0.22
-plotly>=5.0
-matplotlib>=3.5
-scipy>=1.7
-pandas>=1.3
+# Install from the repository root. Dependencies are defined in pyproject.toml.
+.[notebook,test]

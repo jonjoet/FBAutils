@@ -2,16 +2,66 @@
 
 Utility functions for FBA model analysis in Jupyter notebooks, built on COBRApy.
 
-Copy the `fbautils/` folder next to your notebook and `import fbautils`.
+## Installation
 
-## Requirements
+From the repository root, create an environment and install FBAutils (POSIX shell).
+The package requires Python 3.9 or later. The install and tests were checked
+with Python 3.12.8, COBRApy 0.32.1 and its default GLPK 5.0 solver (swiglpk 5.0.13).
 
-- Python 3.9+
-- [COBRApy](https://github.com/opencobra/cobrapy)
-- [Plotly](https://plotly.com/python/) — for `input_output_flows` and `fva_map` plotting functions
-- [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/) — for `pareto_fva` plotting/regression and `fva_map` static export
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+python -I -c "import fbautils; print(fbautils.__file__)"
+```
+
+For the notebooks, run `python -m pip install '.[notebook]'` to add
+JupyterLab, the Python kernel and NetworkX for the FVA demo map. To install
+both the notebook and test extras in one step, use
+`python -m pip install -r requirements.txt` from the repository root.
+
+To test the installed package from the repository root, run the following
+commands. The tests use a small model built in memory and need no downloads.
+
+```bash
+python -m pip install '.[test]'
+python -I -m pytest --import-mode=importlib -q tests
+```
+
+### Notebook inputs
+
+The succinic acid and FVA notebooks both read [iML1515](https://bigg.ucsd.edu/models/iML1515).
+The succinic acid notebook also reads the BiGG universal model. Run these
+downloads **from the repository root** with `curl` and `gzip` installed.
+The [BiGG Models API](https://bigg.ucsd.edu/api/v2/database_version) reported
+database version 1.6.0 when checked. The URLs are unversioned.
+
+```bash
+mkdir -p base_models
+curl -fL https://bigg.ucsd.edu/static/models/iML1515.xml.gz -o base_models/iML1515.xml.gz
+gzip -dc base_models/iML1515.xml.gz > base_models/iML1515.xml
+curl -fL https://bigg.ucsd.edu/static/namespace/universal_model.json -o base_models/universal_model.json
+```
+
+On Linux, verify the downloaded files from the same directory.
+
+```bash
+sha256sum -c <<'EOF'
+2555e0f7e55a8cb8e770b9bb29cdaeb5db171941c414e7a232ff2d8e0228e308  base_models/iML1515.xml.gz
+a9ebc6df7f3161722a3c5980cbcc2970f5d762b4fd995be93e373d77b6a6ea96  base_models/universal_model.json
+EOF
+```
+
+The iBridge notebook uses COBRApy's `textbook` model and needs neither file.
+Launch JupyterLab with `(cd examples && jupyter lab)` from the repository root.
+Use the environment's Python kernel with `examples/` as its working directory
+so that `../base_models/` resolves correctly.
 
 ## Quick start
+
+Run the snippet from the repository root with `my_model.xml` replaced by
+`base_models/iML1515.xml` and `universal_model.json` by
+`base_models/universal_model.json` from the downloads above.
 
 ```python
 import fbautils
