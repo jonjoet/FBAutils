@@ -322,7 +322,9 @@ ko_loaded = pd.read_csv("ko_original.csv", index_col=0)
 
 ### fva_map — Two-thickness FVA pathway visualization
 
-Render FVA results on an Escher-style pathway map with a two-thickness encoding: each reaction gets an outer trace scaled to |max flux| (the flexibility envelope) and an inner trace scaled to |min flux| (the guaranteed flux). Colors encode direction (forward vs reverse). Tight FVA looks like a single line; loose FVA shows a visible halo or outline around a thinner core.
+On an Escher-style pathway map, the outer width shows the maximum absolute flux over the FVA interval. Its color follows the direction of the endpoint farthest from zero. The solid core shows the minimum absolute flux. For strictly positive or negative intervals, this is the magnitude of the endpoint nearest zero.
+
+If the interval includes zero, even at an endpoint, the reaction can be off and has no core. For example, `[-2, 3]` has a forward envelope of magnitude 3 and a minimum absolute flux of 0. A reaction fixed at `[0, 0]` retains a gray map line.
 
 Requires an Escher JSON map file (`[header, {reactions, nodes, canvas, ...}]`).
 
@@ -332,8 +334,8 @@ Requires an Escher JSON map file (`[header, {reactions, nodes, canvas, ...}]`).
 | `render_fva_map_mpl(escher_json, fva_df, outfile, ...)` | Static image export via matplotlib (PNG, SVG, PDF) |
 
 Both support two visual encodings:
-- `encoding="outline"` (default) — solid core + hollow ring at max width
-- `encoding="halo"` — semi-transparent filled stroke under opaque core
+- `encoding="outline"` (default) — hollow outline around the core, if any
+- `encoding="halo"` — semi-transparent stroke beneath the core, if any
 
 Other options: `flux_max` to fix the width scale across maps for visual comparison, `scale="log"` for wide dynamic ranges, `clip_percentile` to cap outliers, `min_visible_gap` to ensure narrow FVA ranges remain visible.
 
