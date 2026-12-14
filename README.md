@@ -1,6 +1,13 @@
 # FBAutils
 
-Utility functions for FBA model analysis in Jupyter notebooks, built on COBRApy.
+FBAutils is a personal library for flux balance analysis with COBRApy in Jupyter.
+Record model edits and why you made them, trace which changes a strain inherits,
+and visualize fluxes and feasible ranges.
+
+- [Succinic acid](examples/succinic_acid_vignette.ipynb) walks through edit logs, strain lineage and flow diagrams.
+- [Flux variability analysis](examples/fva_analysis_vignette.ipynb) maps reaction ranges and explores the growth–production tradeoff.
+
+Both notebooks use simplified models to illustrate the workflow. They do not reproduce experimental results.
 
 ## Installation
 
@@ -52,16 +59,15 @@ a9ebc6df7f3161722a3c5980cbcc2970f5d762b4fd995be93e373d77b6a6ea96  base_models/un
 EOF
 ```
 
-The iBridge notebook uses COBRApy's `textbook` model and needs neither file.
 Launch JupyterLab with `(cd examples && jupyter lab)` from the repository root.
 Use the environment's Python kernel with `examples/` as its working directory
 so that `../base_models/` resolves correctly.
 
 ## Quick start
 
-Run the snippet from the repository root with `my_model.xml` replaced by
-`base_models/iML1515.xml` and `universal_model.json` by
-`base_models/universal_model.json` from the downloads above.
+Run this from the **repository root** after downloading both [model files](#notebook-inputs).
+`load_and_edit` prints the previous glucose exchange bounds and the reason for the edit.
+The last step prepares fumarase edits for inspection without applying them to iML1515.
 
 ```python
 import fbautils
@@ -72,38 +78,41 @@ my_edits = [
      "lower": -10, "upper": 0,
      "reason": "Glucose-limited at 10 mmol/gDW/hr"},
 ]
-model = fbautils.load_and_edit("my_model.xml", my_edits)
+model = fbautils.load_and_edit("base_models/iML1515.xml", my_edits)
 
-# Search for things
-fbautils.search(model, "succinate")
-fbautils.exchanges(model)
-fbautils.metabolite_reactions(model, "pyr_c")
+# Inspect the edited model
+print(fbautils.search(model, "succinate"))
+exchanges = fbautils.exchanges(model)
+pyruvate_reactions = fbautils.metabolite_reactions(model, "pyr_c")
+print(len(exchanges), "exchanges,", len(pyruvate_reactions), "pyruvate reactions")
 
-# Add a reaction from the BiGG universal model
-uni = fbautils.load_universal("universal_model.json")
-fbautils.search(uni, "fumarase")
-new_edits = fbautils.reaction_to_edits("FUM", source_model=uni,
-                                        reason="Add fumarase from BiGG")
+# Prepare edits from the BiGG universal model
+uni = fbautils.load_universal("base_models/universal_model.json")
+print(fbautils.search(uni, "fumarase"))
+new_edits = fbautils.reaction_to_edits(
+    "FUM", source_model=uni, reason="Add fumarase from BiGG"
+)
+print(new_edits[-1])
 ```
 
 ## Modules
 
 ### model_prep — Edit-list system
 
-Apply a list of recorded edits to a COBRApy model, with an audit trail.
+Apply a list of edits to a COBRApy model and inspect the log.
 
 | Function | Description |
 |----------|-------------|
 | `load_and_edit(sbml_path, edits)` | Load SBML, apply edits, sanity-check, return model |
 | `apply_edits(model, edits)` | Apply edits in place, return log |
 | `report(log)` | Print summary table of what was done (adds Strain column automatically when edits carry `"strain"`) |
-| `sanity_check(model)` | Check feasibility, growth, blocked reactions, mass balance |
+| `sanity_check(model)` | Check solver status, current objective value, zero bounds on non-exchanges and reaction balance |
 | `transport_and_exchange_edits(met_id, ...)` | Generate transport + exchange edits for a metabolite |
 | `build_strain_models(sbml_path, edits, ...)` | Build one model per strain from a shared lineage edit list |
 | `strain_tree(edits)` | Return `{strain: parent}` map from a strain-tagged edit list |
 | `print_strain_tree(edits, verbose=False)` | Print an ASCII tree of strain relationships and per-node edits; `verbose=True` lists each strain's own edits as bullets |
 | `edits_to_markdown(edits, path=None, title=None)` | Return a markdown summary: lineage tree, per-strain tables, and a flat table of all edits |
-| `annotate_edits_interactively(edits, reasons=None, ...)` | Walk an edit list and prompt for a `reason` per edit; returns a dict for non-interactive replay |
+| `annotate_edits_interactively(edits, reasons=None, ...)` | Prompt for missing reasons and return a dictionary keyed by entity ID |
 | `edit_template(edit_type)` | Return a blank edit dict with all legitimate fields set to `None` — a fillable form |
 | `expand_edits_to_form(edits)` | Copy each edit with every legitimate field present (`None` for unset); pairs with `pprint` to edit-in-place |
 
@@ -121,7 +130,7 @@ Edit types:
 | `swap_cofactor` | `reaction`, `from_met`, `to_met` | Replace one cofactor with another in a reaction's stoichiometry |
 | `set_objective` | `reaction` | Change the model objective |
 
-Every edit requires a `reason` string. The log returned by `apply_edits` records status (`ok`, `warning`, `skipped`, `error`), the previous state, and the reason for every edit.
+Include a `reason` for each edit. FBAutils checks that the key exists, so review the text yourself. The log records the edit, its status (`ok`, `warning`, `skipped`, `error`) and the previous state when available.
 
 **`skip_if_exists`**: `add_metabolite`, `add_reaction`, and `add_sink` all accept an optional `"skip_if_exists": True` field. When set, the edit is silently skipped (with `status="skipped"` in the log) if the ID already exists, instead of raising an error.
 
@@ -179,13 +188,12 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 | Function | Description |
 |----------|-------------|
 | `reaction_fluxes(model, solution, reaction_ids)` | DataFrame of reaction details with solved flux values |
-| `boundary_mass_flows(model, solution, biomass_rxn_id, ...)` | Boundary flows sized by mass (g/gDW/hr) — visually balanced Sankey input |
+| `boundary_mass_flows(model, solution, biomass_rxn_id, ...)` | Boundary flows sized by mass (g/gDW/hr) |
 | `boundary_flows(model, solution, biomass_rxn_id, ...)` | All inputs and outputs including biomass, at element or compound level |
 | `branch_point_flows(model, solution, met_id, ...)` | Flux contributions at a single metabolite branch point |
 | `element_balance_check(model, solution, biomass_rxn_id)` | Element conservation check across model boundaries |
 
-**`boundary_mass_flows`** is the recommended starting point for boundary flow analysis. It multiplies each compound's molar flux by its molecular weight to give g/gDW/hr — the units metabolic engineers typically work in. Because mass is conserved, the resulting Sankey diagram is visually balanced (total uptake width = total output width). Options:
-- `exclude_mets={"h2o_e", "h_e"}` — exclude specific metabolites. Biomass uses MW = 1 g/mmol by convention. Metabolites without a valid `formula_weight` are silently dropped.
+`boundary_mass_flows` converts molar flux to g/gDW/hr using molecular weights (1 g/mmol for biomass by convention). Exclusions such as `exclude_mets={"h2o_e", "h_e"}` and missing or invalid formula weights can leave the Sankey with unequal input and output widths.
 
 **`boundary_flows`** provides finer-grained element-level or compound-level views when you need to trace specific atoms (e.g. carbon accounting). Options:
 - `by_element=True` (default) — decompose flows into per-element atom flows. `by_element=False` gives per-compound flows instead.
@@ -204,7 +212,7 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 
 | Function | Input | Description |
 |----------|-------|-------------|
-| `plot_boundary_sankey_mass(df, ...)` | `boundary_mass_flows` | **Recommended.** Sankey sized by mass (g/gDW/hr) — visually balanced |
+| `plot_boundary_sankey_mass(df, ...)` | `boundary_mass_flows` | Sankey sized by mass (g/gDW/hr) |
 | `plot_boundary_sankey(df, ...)` | `boundary_flows(by_element=True)` | Sankey colored by element — useful for tracing specific atoms |
 | `plot_branch_waterfall(df, ...)` | `branch_point_flows` | Waterfall: producers step up, consumers step down, residual bar |
 | `plot_branch_diverging(df, ...)` | `branch_point_flows` | Diverging horizontal bars, stacked by element if available |
@@ -212,16 +220,16 @@ Functions that require a model **and** a solution (from pFBA, FBA, loopless, etc
 
 All branch point plots auto-detect element vs compound mode from the DataFrame columns.
 
-### pareto_fva — Pareto frontier FVA target identification
+### pareto_fva — Explore the growth–production tradeoff
 
-Two complementary sweeps explore the growth–product Pareto frontier, running FVA at each point to identify overexpression and knockout targets. Structurally equivalent to FVSEOF (Park et al. 2012, BMC Syst Biol 6:106) with an additional novel mirror sweep. Requires [Matplotlib](https://matplotlib.org/) and [SciPy](https://scipy.org/).
+The original sweep and `fvseof` score are an attempted reproduction of FVSEOF (Park et al. 2012, BMC Syst Biol 6:106). The mirror variant swaps the constraint and objective. Rankings suggest reactions to investigate. Neither sweep tests the effect of an intervention.
 
 **Sweeps**
 
 | Function | Description |
 |----------|-------------|
-| `pareto_fva_sweep(model, biomass_rxn, product_rxn, ...)` | Enforce increasing product lower bounds, maximise biomass, run FVA — best for overexpression targets |
-| `pareto_fva_sweep_mirror(model, biomass_rxn, product_rxn, ...)` | Enforce decreasing growth lower bounds, maximise product, run FVA — best for knockout/attenuation targets |
+| `pareto_fva_sweep(model, biomass_rxn, product_rxn, ...)` | Raise the product lower bound, maximize biomass and run FVA |
+| `pareto_fva_sweep_mirror(model, biomass_rxn, product_rxn, ...)` | Lower the growth requirement, maximize product and run FVA |
 
 Both return a long-format DataFrame with one row per (reaction, frontier point), including `frontier_position`, `min_flux`, `max_flux`, `midpoint`, `range`, `abs_max`, `abs_min`, and `activity`. `abs_min` is the minimum absolute flux the reaction must carry (zero when the FVA range crosses zero, i.e. the reaction can be off).
 
@@ -229,28 +237,31 @@ Both return a long-format DataFrame with one row per (reaction, frontier point),
 
 | Function | Description |
 |----------|-------------|
-| `rank_knockout_candidates(sweep_df, ...)` | Reactions active early in the frontier that collapse at high product demand |
-| `rank_overexpression_candidates(sweep_df, ...)` | Reactions whose flux rises with product demand and is tightly constrained at high product |
+| `rank_knockout_candidates(sweep_df, ...)` | Score the drop from peak activity across the sweep to peak activity at high product |
+| `rank_overexpression_candidates(sweep_df, ...)` | Score trends in flux across the sweep |
 | `compare_rankings(ranking_a, ranking_b, ...)` | Cross-reference top-N from two ranking tables (e.g. original vs mirror sweep) |
-| `drop_objective_reactions(ranking_df, *rxn_ids)` | Remove biomass/product reactions that trivially dominate rankings |
+| `drop_objective_reactions(ranking_df, *rxn_ids)` | Remove objective reactions to focus on other candidates |
 
-**`rank_overexpression_candidates` methods**:
-- `method="fvseof"` — exact reproduction of Park et al. 2012. Ranks by qslope (linear regression of Vavg on frontier position), tiebreaks by smaller l_sol (FVA range).
-- `method="q_slope"` (default) — enhanced FVSEOF variant. Same Vavg regression, scored as `qslope × R²`; smaller FVA range at high product is used as a tiebreaker.
-- `method="abs_min_slope"` — linear regression of `abs_min` on frontier position. Identifies reactions the network is *forced* to route through (abs_min > 0 means the reaction must carry flux).
-- `method="kim_min_corr"` — Pearson correlation of minimum flux with frontier position (Kim, Kim & Lee 2025, Nat Commun 16:2869).
+**Overexpression scores** use frontier position as the independent variable.
+
+- `fvseof` uses the slope of the signed FVA midpoint.
+- `q_slope` (default) weights that slope by R².
+- `abs_min_slope` weights the slope of the minimum absolute flux by R².
+- `kim_min_corr` uses the Pearson correlation of the signed minimum flux with frontier position (Kim, Kim & Lee 2025, Nat Commun 16:2869).
+
+All four methods keep reactions with nonpositive slopes or correlations and assign them a score of zero. Ties favor smaller mean FVA ranges at high frontier positions.
 
 **MUST sets (OptForce-style)**
 
 | Function | Description |
 |----------|-------------|
 | `extract_must_sets(sweep_df, ...)` | Classify reactions as MUSTU / MUSTL / MUSTX / OVERLAP by comparing FVA ranges at two frontier positions |
-| `must_sets_along_frontier(sweep_df, ...)` | Run MUST classification at every frontier point against a wild-type reference — continuous trajectory of set membership |
+| `must_sets_along_frontier(sweep_df, ...)` | Compare each sampled point with the same reference point |
 
 Approximates OptForce MUST set analysis (Ranganathan et al. 2010, PLoS Comput Biol 6(4):e1000744) using two points on an existing Pareto sweep:
-- **MUSTU**: overproducing min > wild-type max (flux must increase — overexpression targets)
-- **MUSTL**: overproducing max < wild-type min (flux must decrease — attenuation targets)
-- **MUSTX**: overproducing abs_max ≈ 0 but wild-type abs_max > 0 (flux must go to zero — knockout targets)
+- **MUSTU**: overproducing min > wild-type max (flux must increase)
+- **MUSTL**: overproducing max < wild-type min (flux must decrease)
+- **MUSTX**: overproducing abs_max ≈ 0 but wild-type abs_max > 0 (flux must go to zero)
 - **OVERLAP**: ranges overlap, no first-order constraint
 
 **Plotting**
@@ -358,31 +369,15 @@ fig.show()
 fbautils.render_fva_map_mpl(escher_json, fva, "fva_map.png")
 ```
 
-### ibridge — Metabolite-centric target identification
+### ibridge — Experimental reimplementation
 
-Reimplementation of iBridge (KAIST Systems Biology, Sang Yup Lee's lab). Identifies metabolic engineering targets by analysing how reaction fluxes co-vary with a target product across a production envelope sweep, then finding "bridge" reactions that connect negatively and positively correlated metabolites.
+This experimental COBRApy reimplementation of iBridge follows [Kim WJ et al. (2023), *Cell Systems*](https://doi.org/10.1016/j.cels.2023.10.005) and the [KAIST Systems Biology implementation](https://github.com/kaistsystemsbiology/iBridge) from Sang Yup Lee's lab. Equivalence to the upstream software has not been verified.
 
 | Function | Description |
 |----------|-------------|
 | `run_metscore(model, biomass_rxn, target_rxn, ...)` | Sweep target flux, collect MOMA-based distributions, return per-metabolite covariance scores |
 | `find_bridge_reactions(model, universal_model, metscore_df, corr, cov, ...)` | Find native and heterologous reactions bridging negative→positive metabolites (overexpression) or positive→negative (downregulation) |
 | `summarize_candidates(up_df, down_df, model, ...)` | Deduplicate candidates by stoichiometric matching, annotate Native vs Heterologous |
-
-```python
-import cobra
-import fbautils
-
-model = cobra.io.load_model("textbook")
-flux_df, corr, cov, metscore = fbautils.run_metscore(
-    model, "Biomass_Ecoli_core", "EX_succ_e"
-)
-
-uni = fbautils.load_universal("universal_model.json")
-up, down = fbautils.find_bridge_reactions(model, uni, metscore, corr, cov)
-final = fbautils.summarize_candidates(up, down, model)
-```
-
-All functions respect whatever solver is set on `model.solver`. Pass `output_dir="results/"` to any function to write CSVs compatible with the original iBridge naming convention.
 
 ## Edit list format
 
@@ -394,7 +389,7 @@ my_edits = [
      "reason": "Spurious exporter not in genome annotation"},
 
     {"type": "knockout_gene", "id": "b0721",
-     "reason": "Deleted in lab strain"},
+     "reason": "Test the effect of removing this gene"},
 
     {"type": "set_bounds", "reaction": "EX_glc__D_e",
      "lower": -10, "upper": 0,
@@ -407,12 +402,12 @@ my_edits = [
     {"type": "add_reaction", "id": "PROD_SYNTH",
      "metabolites": {"akg_c": -1, "nadh_c": -1, "prod_c": 1, "nad_c": 1},
      "bounds": [0, 1000],
-     "reason": "Heterologous synthesis step (EC 1.2.3.4)"},
+     "reason": "Illustrative synthesis step"},
 
     # Fix a formula annotation error
     {"type": "update_metabolite", "id": "prod_c",
      "formula": "C5H8O3",
-     "reason": "Corrected formula after checking ChEBI entry"},
+     "reason": "Revise the example product formula"},
 
     # Add a demand reaction for product yield FBA
     {"type": "add_sink", "metabolite": "prod_c",
@@ -421,7 +416,7 @@ my_edits = [
     # Swap NAD for NADP in a heterologous reaction
     {"type": "swap_cofactor", "reaction": "PROD_SYNTH",
      "from_met": "nadh_c", "to_met": "nadph_c",
-     "reason": "Enzyme uses NADPH in vitro (PMID:12345678)"},
+     "reason": "Explore an NADPH-dependent variant"},
 
     {"type": "set_objective", "reaction": "BIOMASS_Ecoli_core_w_GAM",
      "reason": "Standard biomass objective"},
@@ -430,7 +425,7 @@ my_edits = [
 
 ## Strain lineage tracking
 
-When engineering a series of derived strains, you can store all edits in one flat list by tagging each edit with optional `"strain"` and `"parent"` fields. FBAutils reconstructs each strain's model by applying the full ancestor lineage (root edits first) followed by the strain's own edits.
+Tag edits with `strain` and `parent` to keep related models in one list. Each model inherits its ancestors’ edits in order, starting at the root. The simplified lineage below illustrates inheritance.
 
 ```python
 edits = [
@@ -441,7 +436,7 @@ edits = [
     {"type": "set_bounds", "reaction": "EX_glc__D_e",
      "lower": -10, "upper": 1000,
      "strain": "WT", "parent": None,
-     "reason": "Glucose-limited aerobic media"},
+     "reason": "Limit glucose uptake"},
 
     # KJ060: eliminate main fermentation byproducts
     {"type": "knockout_gene", "id": "b1380",
@@ -465,14 +460,14 @@ edits = [
      "strain": "KJ073", "parent": "KJ060",
      "reason": "mgsA KO — block methylglyoxal bypass"},
 
-    # KJ134: derived from KJ073, block pyruvate oxidase, overexpress PCK
+    # KJ134: derived from KJ073, block pyruvate oxidase and set PPCK bounds
     {"type": "knockout_gene", "id": "b0871",
      "strain": "KJ134", "parent": "KJ073",
      "reason": "poxB KO — block pyruvate oxidase"},
     {"type": "set_bounds", "reaction": "PPCK",
      "lower": 0, "upper": 100,
      "strain": "KJ134", "parent": "KJ073",
-     "reason": "pck* overexpression — pull carbon toward OAA"},
+     "reason": "Set PPCK flux bounds"},
 ]
 ```
 
@@ -480,18 +475,18 @@ Visualise the lineage tree and build all models:
 
 ```python
 fbautils.print_strain_tree(edits)
-# WT  [Maximize succinate export, Glucose-limited aerobic media]
+# WT  [Maximize succinate export, Limit glucose uptake]
 # └── KJ060  [ldhA KO — eliminate D-lactate, adhE KO — eliminate ethanol, ...]
 #     └── KJ073  [focA KO — block formate channel, pflB KO — ..., mgsA KO — ...]
-#         └── KJ134  [poxB KO — block pyruvate oxidase, pck* overexpression — ...]
+#         └── KJ134  [poxB KO — block pyruvate oxidase, Set PPCK flux bounds]
 
 fbautils.strain_tree(edits)
 # {'WT': None, 'KJ060': 'WT', 'KJ073': 'KJ060', 'KJ134': 'KJ073'}
 
 # Builds all four models; each inherits its full lineage of edits
-models = fbautils.build_strain_models("iML1515.xml", edits)
+models = fbautils.build_strain_models("base_models/iML1515.xml", edits)
 
-# KJ134 has all 7 knockouts applied, plus PCK overexpression
+# KJ134 has all 7 knockouts applied, plus the PPCK bounds
 models["KJ134"].optimize().objective_value
 ```
 
@@ -503,9 +498,9 @@ For a denser terminal view, `print_strain_tree` has a `verbose=True` mode that l
 
 ```python
 fbautils.print_strain_tree(edits, verbose=True)
-# WT  [Maximize succinate export, Glucose-limited aerobic media]
+# WT  [Maximize succinate export, Limit glucose uptake]
 # • set_objective EX_succ_e — Maximize succinate export
-# • set_bounds EX_glc__D_e [-10, 1000] — Glucose-limited aerobic media
+# • set_bounds EX_glc__D_e [-10, 1000] — Limit glucose uptake
 # └── KJ060  [ldhA KO — eliminate D-lactate, ...]
 #     • knockout_gene b1380 — ldhA KO — eliminate D-lactate
 #     • knockout_gene b1241 — adhE KO — eliminate ethanol
@@ -564,7 +559,7 @@ pprint(form, sort_dicts=False, width=100)
 #   'compartment': 'c',
 #   'charge': None,
 #   'skip_if_exists': True,
-#   'reason': None,
+#   'reason': 'Metabolite for FUM (from source model)',
 #   'strain': None,
 #   'parent': None},
 #  ...]
@@ -578,21 +573,18 @@ For a single blank edit of a given type, use `edit_template("add_reaction")`.
 
 ## Annotating a generated edit list
 
-`pathway_to_edits` produces many edits sharing a single `reason`. To attach a
-per-edit reason, walk the list with `annotate_edits_interactively`:
+Generated edits can already contain reasons. Use `skip_annotated=False` to
+replace them interactively. The returned dictionary stores one reason per
+entity ID. Keep the annotated list if an ID needs different reasons across strains.
 
 ```python
 edits = fbautils.pathway_to_edits(["FUM", "MDH", "SUCDi"], source_model=uni)
 
-# Prompts for a reason per edit; writes to edit["reason"] in place
-reasons = fbautils.annotate_edits_interactively(edits)
+reasons = fbautils.annotate_edits_interactively(edits, skip_annotated=False)
 
-# Save `reasons` alongside the notebook. On re-run, pass it back to skip prompts:
-fbautils.annotate_edits_interactively(edits, reasons=reasons)
+# Replay saved reasons on a regenerated list with the same IDs
+fbautils.annotate_edits_interactively(edits, reasons=reasons, skip_annotated=False)
 ```
-
-By default, edits that already have a non-empty `reason` are skipped. Pass
-`skip_annotated=False` to re-prompt for everything.
 
 ## Checking pathway connectivity after edits
 

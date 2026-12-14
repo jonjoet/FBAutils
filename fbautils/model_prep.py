@@ -176,16 +176,17 @@ def sanity_check(model, threshold=1e-6):
 
     Checks
     ------
-    - Model optimizes to a feasible solution
-    - Objective value > threshold (growth check)
-    - Warns about reactions that carry zero flux range (blocked)
+    - Solver reports an optimal solution
+    - Current objective value meets the threshold. The printed growth
+      check measures growth only when biomass is the objective.
+    - Lists non-exchange reactions with both bounds set to zero
     - Mass/charge balance on reactions with full formula annotations
 
     Parameters
     ----------
     model : cobra.Model
     threshold : float
-        Minimum objective value to consider growth as positive.
+        Objective values below this threshold trigger a warning.
 
     Returns
     -------
@@ -604,12 +605,13 @@ def annotate_edits_interactively(edits, reasons=None, skip_annotated=True,
                                  prompt_fn=input):
     """Walk an edit list and attach a reason to each edit.
 
-    Prints a one-line summary of each edit and prompts for a reason via
+    By default, skips edits with a reason. For the rest, prompts via
     ``input()``. The response is written to ``edit["reason"]``. An empty
     response leaves the existing reason unchanged. Modifies ``edits`` in place.
 
     For non-interactive replay (e.g. re-running a notebook cell), pass the
-    returned ``reasons`` dict back in via the ``reasons`` parameter.
+    returned ``reasons`` dict back in via the ``reasons`` parameter. It
+    stores only the last recorded reason per entity ID across strains.
 
     Parameters
     ----------
@@ -617,7 +619,7 @@ def annotate_edits_interactively(edits, reasons=None, skip_annotated=True,
         Edit list (e.g. from ``pathway_to_edits``). Modified in place.
     reasons : dict, optional
         Map of edit key (``id`` / ``reaction`` / ``metabolite``) to reason.
-        When a key is present, its value is used without prompting.
+        For edits that are not skipped, a matching key bypasses the prompt.
     skip_annotated : bool
         If True (default), edits that already have a non-empty ``reason``
         are skipped.

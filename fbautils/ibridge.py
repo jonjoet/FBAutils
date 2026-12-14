@@ -1,10 +1,10 @@
 """
 ibridge — Metabolite-centric target identification for metabolic engineering.
 
-Reimplementation of iBridge (KAIST Systems Biology, Sang Yup Lee's lab)
-using COBRApy.  Identifies overexpression, downregulation, and heterologous
-reaction candidates by analysing how reaction fluxes co-vary with a target
-product across a production envelope sweep.
+Experimental COBRApy reimplementation of iBridge based on the work of
+KAIST Systems Biology (Sang Yup Lee's lab). It uses flux covariation to
+suggest candidate reactions. Equivalence to the upstream implementation
+has not been verified.
 
 Three sequential modules:
 
@@ -16,21 +16,10 @@ Three sequential modules:
 3. **Deduplication & summary** (`summarize_candidates`) — remove stoichiometric
    duplicates, annotate Native vs Heterologous.
 
-Typical usage::
-
-    import cobra
-    from fbautils.ibridge import run_metscore, find_bridge_reactions, summarize_candidates
-
-    model = cobra.io.load_model("textbook")
-    flux_df, corr, cov, metscore = run_metscore(model, "Biomass_Ecoli_core",
-                                                  "EX_succ_e")
-    up, down = find_bridge_reactions(model, universal, metscore, corr, cov)
-    final = summarize_candidates(up, down, model)
-
-Reference
----------
-Kim, J. *et al.* (2017). iBridge: a metabolite-centric approach for
-identifying metabolic engineering targets. *Metabolic Engineering*.
+References
+----------
+Kim WJ et al. (2023), Cell Systems. https://doi.org/10.1016/j.cels.2023.10.005
+KAIST Systems Biology. https://github.com/kaistsystemsbiology/iBridge
 """
 
 import os
