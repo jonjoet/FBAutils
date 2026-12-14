@@ -322,9 +322,11 @@ ko_loaded = pd.read_csv("ko_original.csv", index_col=0)
 
 ### fva_map — Two-thickness FVA pathway visualization
 
-On an Escher-style pathway map, the outer width shows the maximum absolute flux over the FVA interval. Its color follows the direction of the endpoint farthest from zero. The solid core shows the minimum absolute flux. For strictly positive or negative intervals, this is the magnitude of the endpoint nearest zero.
+On an Escher-style map, the outer width shows the largest absolute flux in the interval. Its color follows the sign of the endpoint farthest from zero (positive wins ties). The solid core shows the smallest absolute flux and disappears whenever zero is feasible.
 
-If the interval includes zero, even at an endpoint, the reaction can be off and has no core. For example, `[-2, 3]` has a forward envelope of magnitude 3 and a minimum absolute flux of 0. A reaction fixed at `[0, 0]` retains a gray map line.
+`[-2, 3]` and `[0, 3]` look identical at the same scale. Both show a forward outer line for +3 and no core, but only the first permits reverse flux. Hover in Plotly or check the signed `minimum` and `maximum` in the input FVA table to tell them apart.
+
+A missing reaction row gets the same gray line and Plotly hover values as `[0, 0]`. Check that the row exists before interpreting a zero.
 
 Requires an Escher JSON map file (`[header, {reactions, nodes, canvas, ...}]`).
 

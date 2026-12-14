@@ -2,11 +2,12 @@
 fva_map — Two-thickness FVA rendering on Escher-style pathway maps.
 
 The outer width represents the maximum absolute flux over the FVA
-interval. Its color follows the endpoint farthest from zero (forward
-for a positive endpoint, reverse for a negative one). The solid core
-represents the minimum absolute flux, at the endpoint nearest zero
-for a strictly positive or negative interval. If the interval includes
-zero, there is no core. A fixed zero flux retains a gray map line.
+interval. Its color follows the sign of the endpoint farthest from zero
+(positive wins ties). The solid core represents minimum absolute flux
+and disappears when zero is feasible. To distinguish intervals such as
+[-2, 3] and [0, 3], check the signed endpoints in Plotly or the FVA table.
+Missing rows use the same gray line and hover values as [0, 0]. Only the
+input table can confirm whether a reaction was included.
 
 The renderer takes a standard Escher JSON (``[header, body]``).  The body
 must contain ``reactions``, ``nodes``, and ``canvas`` dicts.
