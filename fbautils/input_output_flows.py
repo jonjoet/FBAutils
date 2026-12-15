@@ -364,7 +364,8 @@ def branch_point_flows(model, solution, met_id, *, by_element=True,
         threshold:  Ignore fluxes below this magnitude.
 
     Returns:
-        pandas.DataFrame.
+        pandas.DataFrame with rows in ascending reaction ID order.
+        Within each reaction, elements follow the order in ``met.elements``.
 
         When ``by_element=True``:
             Columns: reaction, reaction_name, direction, element,
@@ -393,7 +394,7 @@ def branch_point_flows(model, solution, met_id, *, by_element=True,
 def _branch_point_element(model, solution, met, elements, threshold):
     """Element-level branch point flows (internal)."""
     rows = []
-    for rxn in met.reactions:
+    for rxn in sorted(met.reactions, key=lambda r: r.id):
         flux = solution.fluxes[rxn.id]
         if abs(flux) < threshold:
             continue
@@ -419,7 +420,7 @@ def _branch_point_element(model, solution, met, elements, threshold):
 def _branch_point_compound(model, solution, met, threshold):
     """Compound-level branch point flows (internal)."""
     rows = []
-    for rxn in met.reactions:
+    for rxn in sorted(met.reactions, key=lambda r: r.id):
         flux = solution.fluxes[rxn.id]
         if abs(flux) < threshold:
             continue
