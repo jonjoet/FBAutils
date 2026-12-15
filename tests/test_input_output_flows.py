@@ -72,6 +72,29 @@ class TestBranchPointFlows:
         assert isinstance(df, pd.DataFrame)
         assert not df.empty
 
+    @pytest.mark.parametrize("by_element", [True, False])
+    def test_reaction_order_and_signed_flows(
+        self, mini_model, mini_solution, monkeypatch, by_element,
+    ):
+        glc = mini_model.metabolites.glc_c
+        glc.formula = "H12C6O6"  # Deliberately nonalphabetical element order.
+        # COBRApy normally returns a frozenset. Force reverse ID order.
+        rxns = mini_model.reactions
+        monkeypatch.setattr(type(glc), "reactions", (rxns.EX_glc_c, rxns.CORE, rxns.BIOMASS))
+
+        df = fbautils.branch_point_flows(
+            mini_model, mini_solution, glc.id, by_element=by_element,
+        )
+
+        # CORE has zero flux and should be omitted in both modes.
+        if by_element:
+            assert df.reaction.tolist() == ["BIOMASS"] * 3 + ["EX_glc_c"] * 3
+            assert df.element.tolist() == ["H", "C", "O"] * 2
+            assert df.atom_flow.tolist() == pytest.approx([-120, -60, -60, 120, 60, 60])
+        else:
+            assert df.reaction.tolist() == ["BIOMASS", "EX_glc_c"]
+            assert df.flow.tolist() == pytest.approx([-10, 10])
+
 
 # ---------------------------------------------------------------------------
 # Plotting functions

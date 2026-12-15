@@ -12,7 +12,7 @@ Usage:
 
     solution = pfba(model)
 
-    # Mass-based boundary Sankey (recommended — visually balanced)
+    # Mass-based boundary Sankey
     mf = fbautils.boundary_mass_flows(model, solution, "BIOMASS")
     fbautils.plot_boundary_sankey_mass(mf)
 
@@ -283,9 +283,9 @@ def boundary_mass_flows(model, solution, biomass_rxn_id, *, exclude_mets=None):
     """Compute boundary flows sized by mass (g/gDW/hr).
 
     Each row's mass flow is the compound molar flux (mmol/gDW/hr) multiplied
-    by the metabolite's molecular weight (g/mmol), giving g/gDW/hr.  Because
-    mass is conserved, total uptake mass equals total output mass, producing
-    a visually balanced Sankey when passed to ``plot_boundary_sankey_mass``.
+    by the metabolite's molecular weight (g/mmol), giving g/gDW/hr.
+    Excluded or omitted metabolites can leave unequal uptake and output
+    totals in the Sankey diagram.
 
     Biomass uses MW = 1 g/mmol by convention (1 mmol of "biomass" produces
     1 g of dry weight).  Metabolites without a valid ``formula_weight`` are
@@ -364,7 +364,8 @@ def branch_point_flows(model, solution, met_id, *, by_element=True,
         threshold:  Ignore fluxes below this magnitude.
 
     Returns:
-        pandas.DataFrame.
+        pandas.DataFrame with rows in ascending reaction ID order.
+        Within each reaction, elements follow the order in ``met.elements``.
 
         When ``by_element=True``:
             Columns: reaction, reaction_name, direction, element,
@@ -393,7 +394,7 @@ def branch_point_flows(model, solution, met_id, *, by_element=True,
 def _branch_point_element(model, solution, met, elements, threshold):
     """Element-level branch point flows (internal)."""
     rows = []
-    for rxn in met.reactions:
+    for rxn in sorted(met.reactions, key=lambda r: r.id):
         flux = solution.fluxes[rxn.id]
         if abs(flux) < threshold:
             continue
@@ -419,7 +420,7 @@ def _branch_point_element(model, solution, met, elements, threshold):
 def _branch_point_compound(model, solution, met, threshold):
     """Compound-level branch point flows (internal)."""
     rows = []
-    for rxn in met.reactions:
+    for rxn in sorted(met.reactions, key=lambda r: r.id):
         flux = solution.fluxes[rxn.id]
         if abs(flux) < threshold:
             continue

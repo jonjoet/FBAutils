@@ -1,14 +1,13 @@
 """
 fva_map — Two-thickness FVA rendering on Escher-style pathway maps.
 
-Each reaction is drawn with two line thicknesses:
-    outer trace = thickness scaled to |max flux|  (the flexibility envelope)
-    inner trace = thickness scaled to |min flux|  (the guaranteed flux)
-Colors encode sign: forward (+) vs reverse (-).
-
-Result: tight FVA => outer and inner are the same thickness (one line).
-        Loose FVA => visible halo around a thin core.
-        Sign-switching reactions => halo and core are different colors.
+The outer width represents the maximum absolute flux over the FVA
+interval. Its color follows the sign of the endpoint farthest from zero
+(positive wins ties). The solid core represents minimum absolute flux
+and disappears when zero is feasible. To distinguish intervals such as
+[-2, 3] and [0, 3], check the signed endpoints in Plotly or the FVA table.
+Missing rows use the same gray line and hover values as [0, 0]. Only the
+input table can confirm whether a reaction was included.
 
 The renderer takes a standard Escher JSON (``[header, body]``).  The body
 must contain ``reactions``, ``nodes``, and ``canvas`` dicts.
@@ -85,7 +84,7 @@ def _build_width_mapper(fva_df, min_width, max_width, clip_percentile,
     fva_df : pd.DataFrame
         FVA results with ``minimum`` and ``maximum`` columns.
     min_width, max_width : float
-        Rendered line-width range.
+        Rendered line-width range. A zero minimum has no core.
     clip_percentile : float
         Percentile cap to prevent outliers from dominating the scale.
         Ignored when *flux_max* is set.
@@ -122,8 +121,12 @@ def _build_width_mapper(fva_df, min_width, max_width, clip_percentile,
 
     def widths_for_pair(mn, mx):
         outer_val = mx if abs(mx) >= abs(mn) else mn
-        inner_val = mn if abs(mx) >= abs(mn) else mx
         w_o = raw_width(outer_val)
+        # A feasible zero must bypass both the width floor and gap adjustment.
+        if mn <= 0 <= mx:
+            return w_o, 0.0, outer_val, 0.0
+
+        inner_val = mn if abs(mx) >= abs(mn) else mx
         w_i = raw_width(inner_val)
         if abs(mx - mn) > eps and (w_o - w_i) < min_visible_gap:
             w_i = max(min_width * 0.5, w_o - min_visible_gap)
@@ -153,6 +156,9 @@ def render_fva_map(escher_json, fva_df,
                    eps=1e-6):
     """Draw each reaction with two thicknesses on an Escher map (Plotly).
 
+    The envelope shows maximum absolute flux over the FVA interval.
+    The core shows minimum absolute flux and is absent when zero is feasible.
+
     Parameters
     ----------
     escher_json : list
@@ -160,7 +166,7 @@ def render_fva_map(escher_json, fva_df,
     fva_df : pd.DataFrame
         Index = reaction id, columns ``minimum`` and ``maximum``.
     min_width, max_width : float
-        Rendered line-width range in pixels.
+        Rendered line-width range in pixels for visible strokes.
     flux_max : float or None
         Fixed reference flux for width scaling.  A flux of *flux_max*
         maps to *max_width*.  Pass the same value to every map you want
@@ -175,8 +181,8 @@ def render_fva_map(escher_json, fva_df,
     scale : {"linear", "log"}
         Width-mapping curve.  ``"log"`` compresses wide dynamic ranges.
     encoding : {"outline", "halo"}
-        ``"outline"``: solid inner arrow + hollow ring at max width.
-        ``"halo"``: semi-transparent filled stroke under opaque core.
+        ``"outline"``: hollow outline around the core, if any.
+        ``"halo"``: semi-transparent stroke beneath the core, if any.
     outline_thickness : float
         Ring thickness in outline mode.  Ignored in halo mode.
     bg_color : str
@@ -234,22 +240,24 @@ def render_fva_map(escher_json, fva_df,
 
         hover = (f"<b>{rxn_id}</b><br>"
                  f"{rxn.get('name', '')}<br>"
-                 f"min flux: {mn:.3f}<br>"
-                 f"max flux: {mx:.3f}<br>"
-                 f"range: {mx - mn:.3f}")
+                 f"flux interval: [{mn:.6g}, {mx:.6g}]<br>"
+                 f"min |flux|: {abs(inner_val):.6g}<br>"
+                 f"max |flux|: {abs(outer_val):.6g}<br>"
+                 f"range: {mx - mn:.6g}")
 
-        draw_outer = abs(w_outer - w_inner) > eps
+        draw_outer = w_inner == 0 or abs(w_outer - w_inner) > eps
 
         for seg in rxn["segments"].values():
             xs, ys = _sample_segment(nodes, seg, n=30)
 
-            if encoding == "outline" and draw_outer:
+            if draw_outer:
                 fig.add_trace(go.Scatter(
                     x=xs, y=ys, mode="lines",
                     line=dict(width=w_outer, color=c_outer),
                     hoverinfo="text", hovertext=hover,
                     showlegend=False, name=rxn_id,
                 ))
+            if draw_outer and encoding == "outline" and outer_val != 0:
                 interior_w = max(w_outer - 2 * outline_thickness,
                                  min_width * 0.5)
                 fig.add_trace(go.Scatter(
@@ -258,20 +266,13 @@ def render_fva_map(escher_json, fva_df,
                     hoverinfo="skip",
                     showlegend=False, name=rxn_id,
                 ))
-            elif encoding == "halo" and draw_outer:
+            if w_inner != 0:
                 fig.add_trace(go.Scatter(
                     x=xs, y=ys, mode="lines",
-                    line=dict(width=w_outer, color=c_outer),
+                    line=dict(width=w_inner, color=c_inner),
                     hoverinfo="text", hovertext=hover,
                     showlegend=False, name=rxn_id,
                 ))
-
-            fig.add_trace(go.Scatter(
-                x=xs, y=ys, mode="lines",
-                line=dict(width=w_inner, color=c_inner),
-                hoverinfo="text", hovertext=hover,
-                showlegend=False, name=rxn_id,
-            ))
 
     # Metabolite nodes
     met_x, met_y, met_text, met_hover = [], [], [], []
@@ -306,22 +307,17 @@ def render_fva_map(escher_json, fva_df,
     ))
 
     # Manual legend
-    if encoding == "outline":
-        legend_items = [
-            ("max |flux| (outline)", fwd_color_inner),
-            ("min |flux| (core, forward)", fwd_color_inner),
-            ("reverse direction", rev_color_inner),
-        ]
-    else:
-        legend_items = [
-            ("max |flux| (halo)", fwd_color_outer),
-            ("min |flux| (core, forward)", fwd_color_inner),
-            ("reverse direction", rev_color_inner),
-        ]
-    for nm, col in legend_items:
+    outline = encoding == "outline"
+    legend_items = [
+        (f"max |flux| ({encoding}, forward)", fwd_color_inner if outline else fwd_color_outer, 8),
+        (f"max |flux| ({encoding}, reverse)", rev_color_inner if outline else rev_color_outer, 8),
+        ("min |flux| (core, forward)", fwd_color_inner, 3),
+        ("min |flux| (core, reverse)", rev_color_inner, 3),
+    ]
+    for nm, col, width in legend_items:
         fig.add_trace(go.Scatter(
             x=[None], y=[None], mode="lines",
-            line=dict(width=6, color=col), name=nm,
+            line=dict(width=width, color=col), name=nm,
         ))
 
     cw = canvas.get("width", 1400)
@@ -364,6 +360,9 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
                        figsize=(14, 9), eps=1e-6):
     """Draw each reaction with two thicknesses on an Escher map (matplotlib).
 
+    The envelope shows maximum absolute flux over the FVA interval.
+    The core shows minimum absolute flux and is absent when zero is feasible.
+
     Saves a static image to *outfile* (PNG, SVG, or PDF depending on the
     extension).
 
@@ -376,7 +375,7 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
     outfile : str or pathlib.Path
         Destination file path (e.g. ``"fva_map.png"``).
     min_width, max_width : float
-        Rendered line-width range in points.
+        Rendered line-width range in points for visible strokes.
     flux_max : float or None
         Fixed reference flux for width scaling.  See ``render_fva_map``.
     clip_percentile : float
@@ -387,8 +386,8 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
     scale : {"linear", "log"}
         Width-mapping curve.
     encoding : {"outline", "halo"}
-        ``"outline"``: solid core + hollow ring.
-        ``"halo"``: semi-transparent fill under opaque core.
+        ``"outline"``: hollow outline around the core, if any.
+        ``"halo"``: semi-transparent stroke beneath the core, if any.
     outline_thickness : float
         Ring thickness in outline mode.
     bg_color : str
@@ -440,7 +439,7 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
 
         c_outer = _pick_color(outer_val, True)
         c_inner = _pick_color(inner_val, False)
-        draw_outer = abs(w_outer - w_inner) > eps
+        draw_outer = w_inner == 0 or abs(w_outer - w_inner) > eps
 
         for seg in rxn["segments"].values():
             a = nodes[seg["from_node_id"]]
@@ -457,27 +456,23 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
                 codes = [Path.MOVETO, Path.LINETO]
             path = Path(verts, codes)
 
-            if encoding == "outline" and draw_outer:
+            if draw_outer:
                 ax.add_patch(PathPatch(
                     path, facecolor="none",
                     edgecolor=c_outer[0], alpha=c_outer[1],
                     lw=w_outer, capstyle="round"))
+            if draw_outer and encoding == "outline" and outer_val != 0:
                 interior_w = max(w_outer - 2 * outline_thickness,
                                  min_width * 0.5)
                 ax.add_patch(PathPatch(
                     path, facecolor="none",
                     edgecolor=bg_color, alpha=1.0,
                     lw=interior_w, capstyle="round"))
-            elif encoding == "halo" and draw_outer:
+            if w_inner != 0:
                 ax.add_patch(PathPatch(
                     path, facecolor="none",
-                    edgecolor=c_outer[0], alpha=c_outer[1],
-                    lw=w_outer, capstyle="round"))
-
-            ax.add_patch(PathPatch(
-                path, facecolor="none",
-                edgecolor=c_inner[0], alpha=c_inner[1],
-                lw=w_inner, capstyle="round"))
+                    edgecolor=c_inner[0], alpha=c_inner[1],
+                    lw=w_inner, capstyle="round"))
 
     # Metabolite nodes
     for nd in nodes.values():
@@ -498,24 +493,17 @@ def render_fva_map_mpl(escher_json, fva_df, outfile,
                     fontsize=6, color="dimgray", ha="center", zorder=4)
 
     # Legend
-    if encoding == "outline":
-        legend = [
-            Line2D([0], [0], color="#14329f", lw=8,
-                   label="max |flux| (outline)"),
-            Line2D([0], [0], color="#14329f", lw=3,
-                   label="min |flux|, forward"),
-            Line2D([0], [0], color="#961e14", lw=3,
-                   label="min |flux|, reverse"),
-        ]
-    else:
-        legend = [
-            Line2D([0], [0], color="#4287f5", lw=8, alpha=0.4,
-                   label="max |flux| (halo)"),
-            Line2D([0], [0], color="#14329f", lw=3,
-                   label="min |flux|, forward"),
-            Line2D([0], [0], color="#961e14", lw=3,
-                   label="min |flux|, reverse"),
-        ]
+    outline = encoding == "outline"
+    legend = [
+        Line2D([0], [0], color="#14329f" if outline else "#4287f5", lw=8,
+               alpha=1.0 if outline else 0.35, label=f"max |flux| ({encoding}, forward)"),
+        Line2D([0], [0], color="#961e14" if outline else "#f56442", lw=8,
+               alpha=1.0 if outline else 0.35, label=f"max |flux| ({encoding}, reverse)"),
+        Line2D([0], [0], color="#14329f", lw=3,
+               label="min |flux| (core, forward)"),
+        Line2D([0], [0], color="#961e14", lw=3,
+               label="min |flux| (core, reverse)"),
+    ]
     ax.legend(handles=legend, loc="upper left", framealpha=0.9, fontsize=9)
     ax.set_title(f"FVA two-thickness map \u00b7 {encoding} encoding \u00b7 "
                  "outer=max|flux|, inner=min|flux|", fontsize=11)

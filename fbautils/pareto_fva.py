@@ -5,16 +5,15 @@ Two complementary sweeps explore the Pareto frontier between biomass and
 product flux, running Flux Variability Analysis at each point to characterize
 how the feasible flux space reshapes as the growth–product tradeoff shifts.
 
-Original sweep (≈ FVSEOF, Park et al. 2012 BMC Syst Biol 6:106):
-    Enforce increasing product lower bounds, maximize biomass, run FVA
-    near-optimally for that growth.  Best for *overexpression* targets —
-    reactions whose flux must rise as product is forced up.
+Original sweep:
+    Raise the product lower bound, maximize biomass and run FVA near
+    that growth optimum. This sweep and the ``fvseof`` score are an
+    attempted reproduction of FVSEOF (Park et al. 2012).
 
-Mirror sweep (novel):
-    Enforce decreasing growth lower bounds, maximize product, run FVA
-    near-optimally for that product.  Best for *knockout / attenuation*
-    targets — reactions whose achievable flux collapses as growth is
-    sacrificed for product.
+Mirror variant:
+    Lower the growth requirement, maximize product and run FVA near
+    that product optimum. Neither sweep simulates the interventions
+    suggested by the rankings.
 
 See also:
     FSEOF  — Choi et al. 2010, Metab Eng 12(4):329-37
@@ -24,7 +23,7 @@ See also:
 
 Typical usage::
 
-    from pareto_fva import *
+    from fbautils.pareto_fva import *
 
     sweep   = pareto_fva_sweep(model, BIOMASS, PRODUCT, n_points=12)
     sweep_m = pareto_fva_sweep_mirror(model, BIOMASS, PRODUCT, n_points=12,
@@ -34,7 +33,7 @@ Typical usage::
     ko_m = rank_knockout_candidates(sweep_m, metric="abs_max")
     oe   = rank_overexpression_candidates(sweep, method="q_slope")
 
-    # Drop the objective reactions themselves (trivially top-ranked)
+    # Drop the objective reactions themselves
     ko   = drop_objective_reactions(ko, BIOMASS, PRODUCT)
     ko_m = drop_objective_reactions(ko_m, BIOMASS, PRODUCT)
     oe   = drop_objective_reactions(oe, BIOMASS, PRODUCT)
@@ -82,8 +81,8 @@ def pareto_fva_sweep(
 
     At each step the product exchange lower bound is raised, biomass is
     maximised, and FVA is run within *fraction_of_optimum* of that growth.
-    This is structurally equivalent to FVSEOF (Park et al. 2012) with a
-    configurable near-optimality tolerance.
+    This is the sweep used in the attempted reproduction of FVSEOF
+    (Park et al. 2012).
 
     Parameters
     ----------
@@ -109,8 +108,8 @@ def pareto_fva_sweep(
     pd.DataFrame
         Long-format table with one row per (reaction, product_level).
         Columns include ``product_fraction``, ``growth_fraction``,
-        ``frontier_position`` (0 = max growth / no product, 1 = max
-        product / no growth), ``min_flux``, ``max_flux``, ``midpoint``,
+        ``frontier_position`` (product lower bound as a fraction of
+        maximum product flux), ``min_flux``, ``max_flux``, ``midpoint``,
         ``range``, ``abs_max``, ``abs_min``, ``activity``.
         ``abs_min`` is the minimum absolute flux the reaction must carry
         (zero when the FVA range crosses zero).
@@ -195,10 +194,8 @@ def pareto_fva_sweep_mirror(
     of that max product.  This explores how the *product-optimal* polytope
     reshapes as growth is progressively sacrificed.
 
-    No published method (FSEOF, FVSEOF, OptForce) uses product as the
-    FVA reference objective along a continuous growth sweep.  The key
-    output is the ``abs_max`` trajectory: which reactions the network
-    *cannot route through* as it shifts toward product.
+    In this variant, ``abs_max`` tracks each reaction's largest feasible
+    flux magnitude as the growth requirement falls.
 
     Parameters
     ----------
@@ -300,9 +297,8 @@ def rank_knockout_candidates(
 ) -> pd.DataFrame:
     """Rank reactions by knockout / attenuation potential.
 
-    A good knockout candidate is active somewhere along the frontier but
-    collapses to near-zero at high product demand.  Works with output
-    from either :func:`pareto_fva_sweep` or :func:`pareto_fva_sweep_mirror`.
+    The score is the peak metric across the sweep minus its peak in the
+    high-product region. It does not measure the effect of a knockout.
 
     Parameters
     ----------
@@ -369,9 +365,9 @@ def rank_overexpression_candidates(
 ) -> pd.DataFrame:
     """Rank reactions by overexpression potential.
 
-    Identifies reactions whose flux magnitude increases as more product
-    is demanded, with tight FVA range at high product (little routing
-    slack).  Works with either sweep direction.
+    Score trends along either sweep. Reactions with nonpositive slopes
+    or correlations stay in the table with a score of zero. Ties favor
+    smaller mean FVA ranges at high frontier positions.
 
     Parameters
     ----------
@@ -380,17 +376,12 @@ def rank_overexpression_candidates(
     high_frac : float
         Frontier position above which to evaluate tightness.
     method : str
-        ``"fvseof"`` — exact reproduction of the Park et al. 2012 method.
-        Filters for reactions with positive qslope (linear regression of
-        Vavg on frontier_position), ranks by qslope magnitude, and
-        uses smaller l_sol (FVA range) as a tiebreaker.
-        ``"q_slope"`` — enhanced variant of FVSEOF.  Same Vavg regression,
-        scored as ``max(qslope, 0) × R²``; smaller FVA range at high
-        product is used as a tiebreaker.
-        ``"abs_min_slope"`` — linear regression of abs_min on frontier
-        position.  Identifies reactions the network is *forced* to route
-        through at high product demand (abs_min > 0 means the FVA range
-        doesn't cross zero, so the reaction must carry flux).
+        ``"fvseof"`` — attempted reproduction of Park et al. (2012).
+        Scores the slope of the signed FVA midpoint on frontier position
+        as ``max(qslope, 0)``.
+        ``"q_slope"`` — weights the same score by R².
+        ``"abs_min_slope"`` — applies the R²-weighted method to the
+        minimum absolute flux instead of the midpoint.
         ``"kim_min_corr"`` — Pearson correlation of minimum flux with
         frontier_position (Kim, Kim & Lee 2025, Nat Commun 16:2869).
 
@@ -425,15 +416,14 @@ def _rank_oe_fvseof(
     pos_col: str,
     high_frac: float,
 ) -> pd.DataFrame:
-    """Exact reproduction of Park et al. 2012 FVSEOF scoring.
+    """Attempted reproduction of Park et al. (2012) FVSEOF scoring.
 
     Vavg = (FVA_max + FVA_min) / 2 (midpoint).
     l_sol = FVA_max - FVA_min (range / flux capacity).
-    qslope = slope of linear regression of Vavg on enforced production rate.
+    qslope = slope of linear regression of Vavg on frontier position.
 
-    Candidates are filtered to positive qslope only, then ranked by
-    qslope descending with smaller l_sol as a tiebreaker (reactions with
-    tighter FVA ranges are preferred).
+    Nonpositive slopes remain in the table with a score of zero. Ties
+    favor smaller mean l_sol at high frontier positions.
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
@@ -479,10 +469,10 @@ def _rank_oe_qslope(
     pos_col: str,
     high_frac: float,
 ) -> pd.DataFrame:
-    """Enhanced FVSEOF variant: Vavg regression weighted by R².
+    """FVSEOF variant using midpoint regression weighted by R².
 
-    Same regression as the original paper (midpoint/Vavg on frontier
-    position) but scores as ``max(qslope, 0) × R²``.  Smaller FVA range
+    Regress the midpoint on frontier position and score each reaction
+    as ``max(qslope, 0) × R²``. Smaller FVA range
     at high product is used as a tiebreaker (ascending).
     """
     records = []
@@ -536,8 +526,7 @@ def _rank_oe_abs_min_slope(
     """Linear regression of abs_min on frontier position, weighted by R².
 
     abs_min is the minimum absolute flux a reaction must carry (zero when
-    the FVA range crosses zero).  A positive slope means the reaction is
-    increasingly *forced* to be active as product demand rises.  Smaller
+    the FVA range includes zero). Nonpositive slopes score zero. Smaller
     FVA range at high product is used as a tiebreaker.
     """
     records = []
@@ -591,11 +580,9 @@ def _rank_oe_kim_min_corr(
 ) -> pd.DataFrame:
     """Pearson correlation of min_flux with frontier position.
 
-    Reproduction of the FVSEOF variant in Kim, Kim & Lee 2025
-    (Nat Commun 16:2869).  Reactions with positive correlation between
-    their FVA minimum flux and enforced product rate are selected as
-    upregulation targets.  Smaller FVA range at high product is used
-    as a tiebreaker.
+    Based on Kim, Kim & Lee 2025 (Nat Commun 16:2869). Nonpositive
+    correlations score zero. Smaller mean FVA range at high frontier
+    positions breaks ties.
     """
     records = []
     for rxn_id, grp in sweep_df.groupby("reaction"):
@@ -1062,10 +1049,8 @@ def drop_objective_reactions(
 ) -> pd.DataFrame:
     """Remove objective reactions from a ranking table.
 
-    The biomass and product reactions trivially dominate knockout and
-    overexpression rankings (the product exchange always has the highest
-    positive slope; the biomass reaction always has the highest negative
-    slope).  Call this after ranking to focus on actionable targets.
+    Biomass and product reactions can rank highly because the sweep
+    constrains or optimizes them. Drop them to inspect other reactions.
 
     Parameters
     ----------
